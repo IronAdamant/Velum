@@ -1,0 +1,123 @@
+use std::fs;
+use std::path::Path;
+
+use velum::velum_core::toml::{parse as parse_toml, TomlValue};
+
+#[test]
+fn cargo_toml_has_zero_dependencies() {
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let cargo_toml_raw =
+        fs::read_to_string(manifest_dir.join("Cargo.toml")).expect("read Cargo.toml");
+
+    // Raw check: forbid any `[target.*]` table headers (outside comments).
+    for (idx, line) in cargo_toml_raw.lines().enumerate() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('#') {
+            continue;
+        }
+        assert!(
+            !trimmed.starts_with("[target.") && !trimmed.starts_with("[target]"),
+            "Cargo.toml line {} must not declare target-specific sections: {}",
+            idx + 1,
+            trimmed
+        );
+    }
+
+    let parsed = parse_toml(&cargo_toml_raw).expect("parse Cargo.toml with velum_core::toml");
+
+    for section in ["dependencies", "dev-dependencies", "build-dependencies"] {
+        if let Some(val) = parsed.get(section) {
+            let tbl = val
+                .as_table()
+                .unwrap_or_else(|| panic!("[{section}] must be a table"));
+            assert!(
+                tbl.is_empty(),
+                "[{section}] must be completely empty, found: {tbl:?}"
+            );
+        }
+    }
+
+    assert!(
+        parsed.get("target").is_none(),
+        "Cargo.toml must not have any [target.*] entries"
+    );
+
+    if let Some(TomlValue::Table(ws)) = parsed.get("workspace") {
+        for (k, v) in ws {
+            if k == "dependencies" {
+                let tbl = v.as_table().expect("workspace.dependencies table");
+                assert!(tbl.is_empty(), "workspace.dependencies must be empty");
+            }
+        }
+    }
+}
+
+#[test]
+fn cargo_lock_has_exactly_one_package() {
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let lock_path = manifest_dir.join("Cargo.lock");
+    let lock_raw = fs::read_to_string(&lock_path)
+        .expect("Cargo.lock must exist and contain only the velum package");
+
+    let raw_pkg_headers = lock_raw
+        .lines()
+        .filter(|l| l.trim() == "[[package]]")
+        .count();
+    assert_eq!(
+        raw_pkg_headers, 1,
+        "Cargo.lock must contain exactly 1 [[package]] entry, found {raw_pkg_headers}"
+    );
+
+    let parsed = parse_toml(&lock_raw).expect("parse Cargo.lock with velum_core::toml");
+    let pkgs = parsed
+        .get("package")
+        .and_then(TomlValue::as_array)
+        .expect("Cargo.lock must have [[package]] array");
+    assert_eq!(pkgs.len(), 1, "Cargo.lock must have exactly 1 package");
+    assert_eq!(
+        pkgs[0].get("name").and_then(TomlValue::as_str),
+        Some("velum"),
+        "the sole package in Cargo.lock must be velum"
+    );
+}
+
+#[test]
+fn crate_forbids_unsafe_and_velum_core_is_self_contained() {
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+
+    for root_file in ["src/lib.rs", "src/main.rs"] {
+        let src = fs::read_to_string(manifest_dir.join(root_file))
+            .unwrap_or_else(|e| panic!("read {root_file}: {e}"));
+        assert!(
+            src.contains("#![forbid(unsafe_code)]"),
+            "{root_file} must declare #![forbid(unsafe_code)]"
+        );
+    }
+
+    let core_dir = manifest_dir.join("src/velum_core");
+    let mut core_count = 0usize;
+    for entry in fs::read_dir(&core_dir).expect("read src/velum_core") {
+        let path = entry.expect("dir entry").path();
+        if path.extension().and_then(|s| s.to_str()) != Some("rs") {
+            continue;
+        }
+        core_count += 1;
+        let content = fs::read_to_string(&path).expect("read core module");
+        for (line_no, line) in content.lines().enumerate() {
+            let code = match line.find("//") {
+                Some(idx) => &line[..idx],
+                None => line,
+            };
+            assert!(
+                !code.contains("crate::"),
+                "{}:{} references `crate::`; velum_core files must import only `std` and `super::*`",
+                path.display(),
+                line_no + 1
+            );
+        }
+    }
+    assert_eq!(
+        core_count, 12,
+        "expected 12 .rs files in src/velum_core (mod.rs + 11 modules)"
+    );
+}

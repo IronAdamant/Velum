@@ -1,0 +1,22 @@
+# Velum: zero-dependency std-only Rust foundation for Mnema, Atlas, and Mem-Harness.
+# `publish` stays false until the crate name is checked on crates.io.
+[package]
+name = "velum"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.83"
+license = "MIT"
+publish = false
+description = "Zero-dependency std-only Rust core: order-preserving JSON, TOML, crypto, Unicode NFKC, DEFLATE/ZIP/PDF, ReDoS-proof privacy DFA, prompt fencing, HTTP/1.1, SSRF, JSON-RPC 2.0 MCP, and safe OS-tool runner."
+readme = "README.md"
+repository = "https://github.com/IronAdamant/Velum"
+autobins = false
+default-run = "velum"
+
+[dependencies]
+
+[dev-dependencies]
+
+[[bin]]
+name = "velum"
+path = "src/main.rs"

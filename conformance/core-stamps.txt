@@ -1,0 +1,2 @@
+# Append-only release stamps for src/velum_core/
+0.1.0  4cd19e258ff4f44440be2073f1c88e53e89a7644d1610590716f32e80b831aae

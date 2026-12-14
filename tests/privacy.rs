@@ -1,0 +1,416 @@
+//! Privacy DFA, prompt-injection fencing, 230+ parity vector suite, and ReDoS stress tests.
+
+use std::collections::HashSet;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use velum::velum_core::fence::{fence_stored_data, fence_untrusted_source};
+use velum::velum_core::json::JsonValue;
+use velum::velum_core::privacy::{redact, sanitize_label, PrivacyMode};
+use velum::velum_core::unicode::{is_invisible, strip_invisible};
+
+fn load_vectors() -> Vec<JsonValue> {
+    let mut path = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    path.push("tests");
+    path.push("privacy-vectors.json");
+    let raw = std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
+    let root = JsonValue::parse(&raw).expect("privacy-vectors.json must be valid RFC 8259 JSON");
+    assert_eq!(
+        root.get("schema_version").and_then(JsonValue::as_i64),
+        Some(1),
+        "unexpected schema_version"
+    );
+    let arr = root
+        .get("vectors")
+        .and_then(JsonValue::as_array)
+        .expect("vectors must be a JSON array");
+    arr.to_vec()
+}
+
+fn read_str_or_parts(v: &JsonValue, id: &str, key: &str, parts_key: &str) -> String {
+    if let Some(s) = v.get(key).and_then(JsonValue::as_str) {
+        return s.to_string();
+    }
+    if let Some(arr) = v.get(parts_key).and_then(JsonValue::as_array) {
+        let mut out = String::new();
+        for item in arr {
+            out.push_str(
+                item.as_str()
+                    .unwrap_or_else(|| panic!("vector {id}: {parts_key} entry must be string")),
+            );
+        }
+        return out;
+    }
+    panic!("vector {id} missing {key}/{parts_key}");
+}
+
+fn parse_mode(s: &str) -> PrivacyMode {
+    match s {
+        "redact" => PrivacyMode::Redact,
+        "strict" => PrivacyMode::Strict,
+        "off" => PrivacyMode::Off,
+        other => panic!("unknown privacy mode in vector: {other}"),
+    }
+}
+
+#[test]
+fn privacy_parity_vectors_all_pass() {
+    let vectors = load_vectors();
+    assert!(
+        vectors.len() >= 200,
+        "expected at least 200 parity vectors, found {}",
+        vectors.len()
+    );
+
+    let mut seen_ids = HashSet::new();
+    let mut seen_rules = HashSet::new();
+
+    for v in &vectors {
+        let id = v
+            .get("id")
+            .and_then(JsonValue::as_str)
+            .expect("vector missing id");
+        assert!(seen_ids.insert(id.to_string()), "duplicate vector id: {id}");
+
+        let kind = v
+            .get("kind")
+            .and_then(JsonValue::as_str)
+            .unwrap_or_else(|| panic!("vector {id} missing kind"));
+
+        match kind {
+            "redact" => {
+                let mode_str = v
+                    .get("mode")
+                    .and_then(JsonValue::as_str)
+                    .unwrap_or_else(|| panic!("vector {id} missing mode"));
+                let mode = parse_mode(mode_str);
+                let input_owned = read_str_or_parts(v, id, "input", "input_parts");
+                let input = input_owned.as_str();
+                let expected_text_owned =
+                    read_str_or_parts(v, id, "expected_text", "expected_text_parts");
+                let expected_text = expected_text_owned.as_str();
+                let expected_rejected = v
+                    .get("expected_rejected")
+                    .and_then(JsonValue::as_bool)
+                    .unwrap_or_else(|| panic!("vector {id} missing expected_rejected"));
+                let expected_rules: Vec<&str> = v
+                    .get("expected_rules")
+                    .and_then(JsonValue::as_array)
+                    .unwrap_or_else(|| panic!("vector {id} missing expected_rules"))
+                    .iter()
+                    .map(|r| r.as_str().expect("rule must be string"))
+                    .collect();
+
+                let res = redact(input, mode)
+                    .unwrap_or_else(|e| panic!("vector {id} returned unexpected error: {e}"));
+
+                let actual_rules: Vec<&str> =
+                    res.findings.iter().map(|f| f.rule.as_str()).collect();
+                assert_eq!(
+                    actual_rules, expected_rules,
+                    "vector {id}: rules mismatch\ninput: {input:?}\nactual_text: {:?}",
+                    res.text
+                );
+                assert_eq!(
+                    res.text, expected_text,
+                    "vector {id}: redacted text mismatch\ninput: {input:?}"
+                );
+                assert_eq!(
+                    res.rejected, expected_rejected,
+                    "vector {id}: rejected mismatch"
+                );
+
+                // Verify finding offsets are valid UTF-8 char boundaries, sorted, and non-overlapping.
+                let mut prev_end = 0usize;
+                for f in &res.findings {
+                    assert!(
+                        f.start < f.end && f.end <= input.len(),
+                        "vector {id}: invalid span {}..{} for len {}",
+                        f.start,
+                        f.end,
+                        input.len()
+                    );
+                    assert!(
+                        input.is_char_boundary(f.start) && input.is_char_boundary(f.end),
+                        "vector {id}: span {}..{} not on UTF-8 char boundaries",
+                        f.start,
+                        f.end
+                    );
+                    assert!(
+                        f.start >= prev_end,
+                        "vector {id}: overlapping or unsorted spans (prev_end={prev_end}, start={})",
+                        f.start
+                    );
+                    prev_end = f.end;
+                    seen_rules.insert(f.rule.clone());
+                }
+
+                // Verify idempotency on every Redact/Strict output.
+                if mode != PrivacyMode::Off {
+                    let second = redact(&res.text, PrivacyMode::Redact)
+                        .unwrap_or_else(|e| panic!("vector {id}: second pass failed: {e}"));
+                    assert!(
+                        second.findings.is_empty(),
+                        "vector {id}: redaction is not idempotent!\nfirst:  {:?}\nsecond: {:?}\nfindings: {:?}",
+                        res.text,
+                        second.text,
+                        second.findings
+                    );
+                    assert_eq!(
+                        second.text, res.text,
+                        "vector {id}: second pass altered output text"
+                    );
+                }
+            }
+            "fence_stored_data" => {
+                let input = v
+                    .get("input")
+                    .and_then(JsonValue::as_str)
+                    .unwrap_or_else(|| panic!("vector {id} missing input"));
+                let fenced = fence_stored_data(input);
+                assert!(
+                    fenced.starts_with("<stored-data>\n"),
+                    "vector {id}: missing opening <stored-data> tag"
+                );
+                assert!(
+                    fenced.ends_with("\n</stored-data>"),
+                    "vector {id}: missing closing </stored-data> tag"
+                );
+                let inner =
+                    &fenced["<stored-data>\n".len()..fenced.len() - "\n</stored-data>".len()];
+
+                if let Some(expected_inner) = v.get("expected_inner").and_then(JsonValue::as_str) {
+                    assert_eq!(inner, expected_inner, "vector {id}: inner mismatch");
+                }
+                for needle in v
+                    .get("must_contain")
+                    .and_then(JsonValue::as_array)
+                    .unwrap_or_else(|| panic!("vector {id} missing must_contain"))
+                {
+                    let n = needle.as_str().expect("must_contain item must be string");
+                    assert!(
+                        inner.contains(n),
+                        "vector {id}: inner missing expected {n:?}\ninner: {inner:?}"
+                    );
+                }
+                let stripped_lower = strip_invisible(inner).to_ascii_lowercase();
+                for forbidden in v
+                    .get("must_not_contain_inner_ci")
+                    .and_then(JsonValue::as_array)
+                    .unwrap_or_else(|| panic!("vector {id} missing must_not_contain_inner_ci"))
+                {
+                    let f = forbidden
+                        .as_str()
+                        .expect("must_not_contain_inner_ci item must be string");
+                    assert!(
+                        !stripped_lower.contains(&f.to_ascii_lowercase()),
+                        "vector {id}: breakout token {f:?} survived in inner: {inner:?}"
+                    );
+                }
+            }
+            "fence_untrusted_source" => {
+                let path = v
+                    .get("path")
+                    .and_then(JsonValue::as_str)
+                    .unwrap_or_else(|| panic!("vector {id} missing path"));
+                let sha256 = v
+                    .get("sha256")
+                    .and_then(JsonValue::as_str)
+                    .unwrap_or_else(|| panic!("vector {id} missing sha256"));
+                let input = v
+                    .get("input")
+                    .and_then(JsonValue::as_str)
+                    .unwrap_or_else(|| panic!("vector {id} missing input"));
+                let expected_open = v
+                    .get("expected_opening_tag")
+                    .and_then(JsonValue::as_str)
+                    .unwrap_or_else(|| panic!("vector {id} missing expected_opening_tag"));
+
+                let fenced = fence_untrusted_source(path, sha256, input);
+                let open_prefix = format!("{expected_open}\n");
+                assert!(
+                    fenced.starts_with(&open_prefix),
+                    "vector {id}: opening tag mismatch\nexpected prefix: {open_prefix:?}\nactual: {:?}",
+                    fenced.lines().next()
+                );
+                assert!(
+                    fenced.ends_with("\n</untrusted_source>"),
+                    "vector {id}: missing closing </untrusted_source> tag"
+                );
+                let inner =
+                    &fenced[open_prefix.len()..fenced.len() - "\n</untrusted_source>".len()];
+
+                for needle in v
+                    .get("must_contain")
+                    .and_then(JsonValue::as_array)
+                    .unwrap_or_else(|| panic!("vector {id} missing must_contain"))
+                {
+                    let n = needle.as_str().expect("must_contain item must be string");
+                    assert!(
+                        inner.contains(n),
+                        "vector {id}: inner missing expected {n:?}\ninner: {inner:?}"
+                    );
+                }
+                for forbidden in v
+                    .get("must_not_contain_inner")
+                    .and_then(JsonValue::as_array)
+                    .unwrap_or_else(|| panic!("vector {id} missing must_not_contain_inner"))
+                {
+                    let f = forbidden
+                        .as_str()
+                        .expect("must_not_contain_inner item must be string");
+                    assert!(
+                        !inner.contains(f),
+                        "vector {id}: raw sentinel {f:?} survived in inner: {inner:?}"
+                    );
+                }
+            }
+            "sanitize_label" => {
+                let input_owned = read_str_or_parts(v, id, "input", "input_parts");
+                let input = input_owned.as_str();
+                let expected_text_owned =
+                    read_str_or_parts(v, id, "expected_text", "expected_text_parts");
+                let expected_text = expected_text_owned.as_str();
+                let actual = sanitize_label(input);
+                assert_eq!(
+                    actual, expected_text,
+                    "vector {id}: sanitize_label mismatch"
+                );
+                assert!(actual.chars().count() <= 256);
+                assert!(
+                    !actual.chars().any(|c| c.is_control() || is_invisible(c)),
+                    "vector {id}: control or invisible char survived"
+                );
+            }
+            other => panic!("vector {id}: unsupported kind {other}"),
+        }
+    }
+
+    // Ensure every single privacy rule is covered by at least one positive vector.
+    let required_rules = [
+        "pem_private_key",
+        "aws_access_key",
+        "github_token",
+        "gitlab_pat",
+        "slack_token",
+        "stripe_key",
+        "openai_key",
+        "anthropic_key",
+        "google_api_key",
+        "huggingface_token",
+        "npm_token",
+        "pypi_token",
+        "twilio_key",
+        "sendgrid_key",
+        "jwt",
+        "url_credentials",
+        "discord_webhook",
+        "discord_bot_token",
+        "slack_webhook",
+        "shopify_token",
+        "linear_api_key",
+        "supabase_secret",
+        "bearer_token",
+        "telegram_bot_token",
+        "azure_storage_key",
+        "hashicorp_vault_token",
+        "context_password",
+        "context_token",
+        "context_secret",
+        "context_key",
+    ];
+    for rule in required_rules {
+        assert!(
+            seen_rules.contains(rule),
+            "required rule {rule:?} was not exercised by privacy-vectors.json"
+        );
+    }
+}
+
+#[test]
+fn redos_linear_time_100kib_stress_suite() {
+    let target_bytes = 100 * 1024;
+    let budget = Duration::from_millis(50);
+
+    let repeat_to = |chunk: &str| -> String {
+        let count = (target_bytes / chunk.len()) + 1;
+        chunk.repeat(count)
+    };
+
+    let cases: Vec<(&str, String)> = vec![
+        (
+            "pem_unclosed_markers",
+            repeat_to(&["-----BEGIN RSA ", "PRIVATE KEY-----\n"].concat()),
+        ),
+        (
+            "pem_header_near_miss",
+            repeat_to("-----BEGIN AAAAAAAAAAAAAAAAAAAA"),
+        ),
+        (
+            "jwt_near_miss",
+            repeat_to("eyJaaaaaaaaaaa.eyJaaaaaaaaaaa.a "),
+        ),
+        ("azure_accountkey_repeats", repeat_to("AccountKey=")),
+        ("sendgrid_near_miss", repeat_to("SG.SG.SG.SG.")),
+        (
+            "url_scheme_repeats",
+            repeat_to("https://https://postgres://user:pass "),
+        ),
+        ("openai_sk_repeats", repeat_to("sk-sk-sk-proj-sk-ant-")),
+        (
+            "pass3_unclosed_quotes_multiline",
+            repeat_to("password = \"unclosed_value\n"),
+        ),
+        (
+            "pass3_unclosed_quotes_singleline",
+            repeat_to("password = \"unclosed_value "),
+        ),
+        ("pass3_pwd_eq_chain", repeat_to("pwd=aaaaaaa=")),
+        ("pass3_pwd_colon_chain", repeat_to("pwd:aaaaaaa:")),
+        ("pass3_key_assignments", repeat_to("api_key = xxxxxxxxxx; ")),
+        ("telegram_digits", repeat_to("1234567890")),
+    ];
+
+    for (name, payload) in &cases {
+        assert!(payload.len() >= target_bytes);
+        let start = Instant::now();
+        let res = redact(payload, PrivacyMode::Redact)
+            .unwrap_or_else(|e| panic!("stress case {name} failed: {e}"));
+        let elapsed = start.elapsed();
+        assert!(
+            elapsed < budget,
+            "ReDoS regression in {name}: {} bytes took {:?} (budget {:?})",
+            payload.len(),
+            elapsed,
+            budget
+        );
+        // Touch result so the compiler cannot optimize it away.
+        assert!(!res.text.is_empty());
+    }
+
+    // Also stress-test both prompt fencing primitives on 100 KiB pathological inputs.
+    let fence_sd_payload = repeat_to("</stored\u{200B}-dat ");
+    let start = Instant::now();
+    let fenced_sd = fence_stored_data(&fence_sd_payload);
+    let elapsed_sd = start.elapsed();
+    assert!(
+        elapsed_sd < budget,
+        "fence_stored_data 100 KiB took {:?} (budget {:?})",
+        elapsed_sd,
+        budget
+    );
+    assert!(fenced_sd.starts_with("<stored-data>\n"));
+
+    let fence_us_payload = repeat_to("<sys\u{200B}te <untrusted_sourc ");
+    let start = Instant::now();
+    let fenced_us = fence_untrusted_source("stress.txt", "0000", &fence_us_payload);
+    let elapsed_us = start.elapsed();
+    assert!(
+        elapsed_us < budget,
+        "fence_untrusted_source 100 KiB took {:?} (budget {:?})",
+        elapsed_us,
+        budget
+    );
+    assert!(fenced_us.starts_with("<untrusted_source "));
+}
