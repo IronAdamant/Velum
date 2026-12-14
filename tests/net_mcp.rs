@@ -22,8 +22,7 @@ use velum::velum_core::mcp::{
     ToolAnnotations, ToolResult, ToolSpec, MAX_LINE_BYTES,
 };
 use velum::velum_core::os_tools::{
-    build_curl_stdin_config, curl_request, probe_binary, run_with_deadline, ToolLedgerEntry,
-    ToolLedgerState,
+    build_curl_stdin_config, curl_request, probe_binary, ToolLedgerEntry, ToolLedgerState,
 };
 use velum::velum_core::ssrf::{
     is_blocked_hostname, is_blocked_ip, validate_and_resolve, validate_url_syntax,
@@ -693,6 +692,7 @@ fn os_tools_curl_config_escaping_ssrf_and_deadline() {
 
     #[cfg(unix)]
     {
+        use velum::velum_core::os_tools::run_with_deadline;
         assert_eq!(probe_binary("sh"), ToolLedgerState::Pass);
 
         // Env clearing: secret env var NOT leaked unless allowlisted; output cap enforced.
