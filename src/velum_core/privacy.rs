@@ -168,13 +168,34 @@ impl<'a> CleanView<'a> {
     }
 }
 
-/// Redact secrets from `input` using the 3-pass linear-time DFA.
+/// How many times [`redact`] scans its own output before it gives up settling.
+///
+/// One extra scan is the normal case (it confirms that nothing is left). More are needed
+/// only when a replacement uncovers a new match beside it; each such round covers more of
+/// the input, so the loop ends long before this bound on any input seen so far.
+const MAX_SETTLE_ROUNDS: usize = 8;
+
+/// A span of the original input that is replaced by `[REDACTED:<rule>]`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Applied {
+    start: usize,
+    end: usize,
+    rule: &'static str,
+}
+
+/// Redact secrets from `input`.
 ///
 /// - [`PrivacyMode::Off`] returns `input` untouched with empty findings and `rejected = false`.
 /// - [`PrivacyMode::Redact`] replaces every detected secret with `[REDACTED:<rule>]`.
 /// - [`PrivacyMode::Strict`] performs the same redaction (so callers never leak secrets even
 ///   if they log `result.text`) and sets `rejected = !findings.is_empty()`.
 /// - Fails closed with [`PrivacyError`] if the Pass 1 PEM scan budget is exceeded.
+///
+/// The three passes run once over the input. When they find something, the redacted text
+/// is scanned again, and anything a replacement uncovered is redacted too, until a scan
+/// finds nothing more (at most [`MAX_SETTLE_ROUNDS`] scans). The result is therefore text
+/// that the scanner itself leaves unchanged: `redact(redact(x).text).text == redact(x).text`.
+/// Findings are byte spans of the original `input`.
 pub fn redact(input: &str, mode: PrivacyMode) -> Result<RedactResult, PrivacyError> {
     if mode == PrivacyMode::Off {
         return Ok(RedactResult {
@@ -184,8 +205,51 @@ pub fn redact(input: &str, mode: PrivacyMode) -> Result<RedactResult, PrivacyErr
         });
     }
 
+    let mut spans = scan_once(input)?;
+    if spans.is_empty() {
+        return Ok(RedactResult {
+            text: input.to_string(),
+            findings: Vec::new(),
+            rejected: false,
+        });
+    }
+
+    let mut text = apply_spans(input, &spans);
+    for _ in 0..MAX_SETTLE_ROUNDS {
+        let again = scan_once(&text)?;
+        if again.is_empty() {
+            break;
+        }
+        let merged = merge_spans(&spans, map_to_original(&spans, &again));
+        if merged == spans {
+            break;
+        }
+        spans = merged;
+        text = apply_spans(input, &spans);
+    }
+
+    let findings: Vec<RedactFinding> = spans
+        .iter()
+        .map(|s| RedactFinding {
+            rule: s.rule.to_string(),
+            start: s.start,
+            end: s.end,
+        })
+        .collect();
+    let rejected = mode == PrivacyMode::Strict && !findings.is_empty();
+    Ok(RedactResult {
+        text,
+        findings,
+        rejected,
+    })
+}
+
+/// One run of the three passes over `input`: sorted, non-overlapping spans in `input`'s
+/// own byte offsets, each on UTF-8 character boundaries.
+fn scan_once(input: &str) -> Result<Vec<Applied>, PrivacyError> {
     let view = CleanView::build(input);
     let clean = view.as_str();
+    tick(input.len());
     let pem_budget = input
         .len()
         .saturating_mul(16)
@@ -205,55 +269,150 @@ pub fn redact(input: &str, mode: PrivacyMode) -> Result<RedactResult, PrivacyErr
     spans.sort_by_key(|s| (s.start, s.end));
 
     // Defensive dedup / non-overlap guarantee (Pass 1 > Pass 2 > Pass 3 already ensured).
-    let mut final_spans: Vec<Span> = Vec::with_capacity(spans.len());
+    let mut out: Vec<Applied> = Vec::with_capacity(spans.len());
     for span in spans {
         if span.start >= span.end {
             continue;
         }
-        if let Some(prev) = final_spans.last() {
-            if span.start < prev.end {
+        let (orig_start, orig_end) = view.map_span(span.start, span.end);
+        if orig_end > input.len() || orig_start >= orig_end {
+            continue;
+        }
+        if let Some(prev) = out.last() {
+            if orig_start < prev.end {
                 continue;
             }
         }
-        final_spans.push(span);
-    }
-
-    if final_spans.is_empty() {
-        return Ok(RedactResult {
-            text: input.to_string(),
-            findings: Vec::new(),
-            rejected: false,
+        out.push(Applied {
+            start: orig_start,
+            end: orig_end,
+            rule: span.rule,
         });
     }
+    Ok(out)
+}
 
-    let mut out = String::with_capacity(input.len() + final_spans.len() * 24);
-    let mut findings = Vec::with_capacity(final_spans.len());
+/// `input` with every span replaced by its `[REDACTED:<rule>]` marker.
+fn apply_spans(input: &str, spans: &[Applied]) -> String {
+    tick(input.len());
+    let mut out = String::with_capacity(input.len() + spans.len() * 24);
     let mut cursor = 0usize;
-
-    for span in final_spans {
-        let (orig_start, orig_end) = view.map_span(span.start, span.end);
-        if orig_start < cursor || orig_end > input.len() || orig_start >= orig_end {
-            continue;
-        }
-        out.push_str(&input[cursor..orig_start]);
+    for span in spans {
+        out.push_str(&input[cursor..span.start]);
         out.push_str("[REDACTED:");
         out.push_str(span.rule);
         out.push(']');
-        cursor = orig_end;
-        findings.push(RedactFinding {
-            rule: span.rule.to_string(),
-            start: orig_start,
-            end: orig_end,
-        });
+        cursor = span.end;
     }
     out.push_str(&input[cursor..]);
+    out
+}
 
-    let rejected = mode == PrivacyMode::Strict && !findings.is_empty();
-    Ok(RedactResult {
-        text: out,
-        findings,
-        rejected,
-    })
+/// Translate spans found in `apply_spans(input, base)` back to offsets of `input`.
+///
+/// A found span that touches a marker takes in the whole original span behind that marker,
+/// so a later match never leaves half of an earlier one in the text. Both lists are sorted
+/// and free of overlaps, so one forward walk maps them all.
+fn map_to_original(base: &[Applied], found: &[Applied]) -> Vec<Applied> {
+    tick(base.len() + found.len());
+    // The redacted text as pieces: (start in redacted text, end in redacted text,
+    // start in original, end in original, is a marker).
+    let mut pieces: Vec<(usize, usize, usize, usize, bool)> = Vec::with_capacity(base.len() * 2 + 1);
+    let mut out_pos = 0usize;
+    let mut orig_pos = 0usize;
+    for b in base {
+        if b.start > orig_pos {
+            let len = b.start - orig_pos;
+            pieces.push((out_pos, out_pos + len, orig_pos, b.start, false));
+            out_pos += len;
+        }
+        let marker_len = "[REDACTED:".len() + b.rule.len() + 1;
+        pieces.push((out_pos, out_pos + marker_len, b.start, b.end, true));
+        out_pos += marker_len;
+        orig_pos = b.end;
+    }
+    // Everything after the last marker is plain text of unknown length.
+    pieces.push((out_pos, usize::MAX, orig_pos, usize::MAX, false));
+
+    let mut mapped = Vec::with_capacity(found.len());
+    let mut pi = 0usize;
+    for f in found {
+        if f.start >= f.end {
+            continue;
+        }
+        while pieces[pi].1 <= f.start {
+            pi += 1;
+        }
+        let (p_out, _, p_orig, _, p_marker) = pieces[pi];
+        let orig_start = if p_marker {
+            p_orig
+        } else {
+            p_orig + (f.start - p_out)
+        };
+        while pieces[pi].1 < f.end {
+            pi += 1;
+        }
+        let (e_out, _, e_orig, e_orig_end, e_marker) = pieces[pi];
+        let orig_end = if e_marker {
+            e_orig_end
+        } else {
+            e_orig + (f.end - e_out)
+        };
+        mapped.push(Applied {
+            start: orig_start,
+            end: orig_end,
+            rule: f.rule,
+        });
+    }
+    mapped
+}
+
+/// Union of the spans already applied and the newly found ones (both sorted, in original
+/// offsets). A new span replaces every earlier span it overlaps and keeps its own rule name.
+fn merge_spans(base: &[Applied], found: Vec<Applied>) -> Vec<Applied> {
+    fn push_flat(out: &mut Vec<Applied>, s: Applied) {
+        match out.last_mut() {
+            Some(prev) if s.start < prev.end => prev.end = prev.end.max(s.end),
+            _ => out.push(s),
+        }
+    }
+    tick(base.len() + found.len());
+    let mut out: Vec<Applied> = Vec::with_capacity(base.len() + found.len());
+    let mut bi = 0usize;
+    for mut n in found {
+        if n.start >= n.end {
+            continue;
+        }
+        while bi < base.len() && base[bi].end <= n.start {
+            push_flat(&mut out, base[bi].clone());
+            bi += 1;
+        }
+        while bi < base.len() && base[bi].start < n.end {
+            n.start = n.start.min(base[bi].start);
+            n.end = n.end.max(base[bi].end);
+            bi += 1;
+        }
+        push_flat(&mut out, n);
+    }
+    while bi < base.len() {
+        push_flat(&mut out, base[bi].clone());
+        bi += 1;
+    }
+    out
+}
+
+/// Work counter for the tests that bound running time by work done (never compiled into
+/// a release build).
+#[cfg(test)]
+thread_local! {
+    static WORK: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Count `n` units of scanning work. Does nothing outside tests.
+#[inline(always)]
+fn tick(_n: usize) {
+    #[cfg(test)]
+    WORK.with(|w| w.set(w.get() + _n as u64));
 }
 
 /// Sanitize a user/display label: strips ASCII control characters and invisible Unicode
@@ -293,6 +452,9 @@ const PEM_BEGIN_PREFIX: &[u8] = b"-----BEGIN ";
 const PEM_END_PREFIX: &[u8] = b"-----END ";
 const PEM_DASHES: &[u8] = b"-----";
 const MAX_PEM_LABEL_LEN: usize = 64;
+
+/// Most backslashes read in front of one quote (`\\\\\\\"` is a quote escaped three times).
+const MAX_QUOTE_BACKSLASHES: usize = 7;
 
 fn scan_pem_with_budget(input: &str, budget: usize) -> Result<Vec<Span>, PrivacyError> {
     let bytes = input.as_bytes();
@@ -425,6 +587,7 @@ fn scan_pem_with_budget(input: &str, budget: usize) -> Result<Vec<Span>, Privacy
         i += 1;
     }
 
+    tick(steps);
     Ok(spans)
 }
 
@@ -573,6 +736,7 @@ fn scan_whole_secrets(input: &str, covered: &[Span]) -> Vec<Span> {
             len
         };
 
+        tick(1);
         if let Some((span, advance_to)) = try_match_pass2(bytes, i, limit) {
             if span.start < span.end && span.end <= limit {
                 spans.push(span);
@@ -926,37 +1090,120 @@ fn is_ident_byte(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_'
 }
 
+/// Length in bytes of a backslash or percent escape that ends exactly at `pos`, or 0.
+///
+/// Recognised: `\n` and the other one-letter escapes (`a b e f n r t v`), octal `\0` to
+/// `\377`, `\xHH`, `\uHHHH`, `\UHHHHHHHH`, and URL `%HH`. Text that arrives inside a JSON
+/// string, a log line or a URL carries its line breaks and separators in this form, and the
+/// last letter or digit of the escape is not part of the word that follows it. The number
+/// of backslashes before the escape is not counted: text escaped twice (`\\n`) is read the
+/// same way.
+fn escape_len_before(bytes: &[u8], pos: usize) -> usize {
+    let hex = |from: usize, to: usize| bytes[from..to].iter().all(u8::is_ascii_hexdigit);
+    if pos >= 3 && bytes[pos - 3] == b'%' && hex(pos - 2, pos) {
+        return 3;
+    }
+    if pos >= 2
+        && bytes[pos - 2] == b'\\'
+        && matches!(
+            bytes[pos - 1],
+            b'a' | b'b' | b'e' | b'f' | b'n' | b'r' | b't' | b'v'
+        )
+    {
+        return 2;
+    }
+    for digits in 1..=3usize {
+        if pos > digits
+            && bytes[pos - digits - 1] == b'\\'
+            && bytes[pos - digits..pos]
+                .iter()
+                .all(|b| (b'0'..=b'7').contains(b))
+        {
+            return digits + 1;
+        }
+    }
+    if pos >= 4
+        && bytes[pos - 4] == b'\\'
+        && (bytes[pos - 3] == b'x' || bytes[pos - 3] == b'X')
+        && hex(pos - 2, pos)
+    {
+        return 4;
+    }
+    if pos >= 6 && bytes[pos - 6] == b'\\' && bytes[pos - 5] == b'u' && hex(pos - 4, pos) {
+        return 6;
+    }
+    if pos >= 10 && bytes[pos - 10] == b'\\' && bytes[pos - 9] == b'U' && hex(pos - 8, pos) {
+        return 10;
+    }
+    0
+}
+
+/// True when the byte before `pos` cannot be the tail of a longer word: the start of the
+/// input, a byte for which `joins` is false, the end of an escape sequence, or a
+/// `[REDACTED` prefix glued on to hide a token (#1794).
+fn starts_new_word(bytes: &[u8], pos: usize, joins: fn(u8) -> bool) -> bool {
+    pos == 0
+        || !joins(bytes[pos - 1])
+        || escape_len_before(bytes, pos) > 0
+        || is_redacted_glued_before(bytes, pos)
+}
+
 fn is_left_boundary(bytes: &[u8], pos: usize) -> bool {
-    if pos == 0 {
-        return true;
-    }
-    if !is_ident_byte(bytes[pos - 1]) {
-        return true;
-    }
-    // #1794 anti-bypass: cannot glue `[REDACTED` directly onto a Pass 2 token.
-    is_redacted_glued_before(bytes, pos)
+    starts_new_word(bytes, pos, is_ident_byte)
 }
 
 fn is_left_boundary_no_dash(bytes: &[u8], pos: usize) -> bool {
-    if pos == 0 {
-        return true;
-    }
-    let prev = bytes[pos - 1];
-    if !is_ident_byte(prev) && prev != b'-' {
-        return true;
-    }
-    is_redacted_glued_before(bytes, pos)
+    starts_new_word(bytes, pos, |b| is_ident_byte(b) || b == b'-')
 }
 
 fn is_left_boundary_no_dot(bytes: &[u8], pos: usize) -> bool {
-    if pos == 0 {
-        return true;
+    starts_new_word(bytes, pos, |b| is_ident_byte(b) || b == b'.' || b == b'-')
+}
+
+/// Left edge for the rules that start at a keyword or URL scheme (`https://`,
+/// `Authorization`, `AccountKey=`): the previous byte may be anything that does not continue
+/// a word, or the end of an escape sequence.
+fn follows_word_byte(bytes: &[u8], pos: usize, joins: fn(u8) -> bool) -> bool {
+    pos > 0 && joins(bytes[pos - 1]) && escape_len_before(bytes, pos) == 0
+}
+
+/// Length of an exact marker this module writes (`[REDACTED]` or `[REDACTED:<known rule>]`)
+/// that starts at `pos`, if there is one.
+fn exact_sentinel_len_at(bytes: &[u8], pos: usize, limit: usize) -> Option<usize> {
+    let rest = &bytes[pos..limit];
+    if !rest.starts_with(b"[REDACTED") {
+        return None;
     }
-    let prev = bytes[pos - 1];
-    if !is_ident_byte(prev) && prev != b'.' && prev != b'-' {
-        return true;
+    if rest.len() >= 10 && rest[9] == b']' {
+        return Some(10);
     }
-    is_redacted_glued_before(bytes, pos)
+    if rest.len() < 11 || rest[9] != b':' {
+        return None;
+    }
+    // The longest rule name is well under 32 bytes.
+    let close = rest[10..rest.len().min(10 + 32)]
+        .iter()
+        .position(|&b| b == b']')?;
+    let rule = std::str::from_utf8(&rest[10..10 + close]).ok()?;
+    if KNOWN_RULES.contains(&rule) {
+        Some(10 + close + 1)
+    } else {
+        None
+    }
+}
+
+/// Skip an optional quote at `pos`, with any backslashes that escape it (`"`, `'`, `\"`,
+/// `\\\"`). Returns the position after it, or `pos` when there is no quote.
+fn skip_optional_quote(bytes: &[u8], pos: usize, limit: usize) -> usize {
+    let mut k = pos;
+    while k < limit && bytes[k] == b'\\' && k - pos < MAX_QUOTE_BACKSLASHES {
+        k += 1;
+    }
+    if k < limit && (bytes[k] == b'"' || bytes[k] == b'\'') {
+        k + 1
+    } else {
+        pos
+    }
 }
 
 fn is_redacted_glued_before(bytes: &[u8], pos: usize) -> bool {
@@ -981,6 +1228,7 @@ fn scan_while(bytes: &[u8], start: usize, limit: usize, pred: fn(u8) -> bool) ->
     while k < limit && pred(bytes[k]) {
         k += 1;
     }
+    tick(k - start);
     k
 }
 
@@ -1354,6 +1602,7 @@ fn match_twilio_key(bytes: &[u8], i: usize, limit: usize) -> Option<(Span, usize
     let win_start = i.saturating_sub(120);
     let win_end = limit.min(end + 60);
     let window = &bytes[win_start..win_end];
+    tick(window.len());
     let has_twilio = contains_ascii_case_insensitive(window, b"twilio");
     let has_auth = is_ac && contains_ascii_case_insensitive(window, b"auth");
     if has_twilio || has_auth {
@@ -1486,7 +1735,7 @@ fn match_url_scheme_len(s: &[u8]) -> usize {
 }
 
 fn match_url_credentials(bytes: &[u8], i: usize, limit: usize) -> Option<(Span, usize)> {
-    if i > 0 && bytes[i - 1].is_ascii_alphanumeric() {
+    if follows_word_byte(bytes, i, |b| b.is_ascii_alphanumeric()) {
         return None;
     }
     let scheme_len = match_url_scheme_len(&bytes[i..limit]);
@@ -1525,6 +1774,7 @@ fn match_url_credentials(bytes: &[u8], i: usize, limit: usize) -> Option<(Span, 
         k += 1;
     }
     let auth_end = k;
+    tick(auth_end - auth_start);
     let at_pos = last_at?;
 
     // Require non-empty host after `@`.
@@ -1576,7 +1826,7 @@ const DISCORD_WEBHOOK_PREFIXES: &[&[u8]] = &[
 ];
 
 fn match_discord_webhook(bytes: &[u8], i: usize, limit: usize) -> Option<(Span, usize)> {
-    if i > 0 && bytes[i - 1].is_ascii_alphanumeric() {
+    if follows_word_byte(bytes, i, |b| b.is_ascii_alphanumeric()) {
         return None;
     }
     let s = &bytes[i..limit];
@@ -1680,7 +1930,7 @@ const SLACK_WEBHOOK_PREFIXES: &[&[u8]] = &[
 ];
 
 fn match_slack_webhook(bytes: &[u8], i: usize, limit: usize) -> Option<(Span, usize)> {
-    if i > 0 && bytes[i - 1].is_ascii_alphanumeric() {
+    if follows_word_byte(bytes, i, |b| b.is_ascii_alphanumeric()) {
         return None;
     }
     let s = &bytes[i..limit];
@@ -1803,19 +2053,16 @@ fn match_supabase_secret(bytes: &[u8], i: usize, limit: usize) -> Option<(Span, 
 
 // Rule 21: Authorization: Bearer <high-entropy >=20>
 fn match_authorization_bearer(bytes: &[u8], i: usize, limit: usize) -> Option<(Span, usize)> {
-    if i > 0 && is_ident_byte(bytes[i - 1]) {
+    if follows_word_byte(bytes, i, is_ident_byte) {
         return None;
     }
     let hdr = b"authorization";
     if i + hdr.len() >= limit || !bytes[i..i + hdr.len()].eq_ignore_ascii_case(hdr) {
         return None;
     }
-    let mut k = i + hdr.len();
-    // Allow optional closing quote in JSON `"Authorization": "Bearer ..."`
-    let quoted_hdr = k < limit && (bytes[k] == b'"' || bytes[k] == b'\'');
-    if quoted_hdr {
-        k += 1;
-    }
+    // Optional closing quote of the name in JSON (`"Authorization": "Bearer ..."`), plain
+    // or escaped (`\"Authorization\": \"Bearer ...\"`).
+    let mut k = skip_optional_quote(bytes, i + hdr.len(), limit);
     while k < limit && (bytes[k] == b' ' || bytes[k] == b'\t') {
         k += 1;
     }
@@ -1826,9 +2073,7 @@ fn match_authorization_bearer(bytes: &[u8], i: usize, limit: usize) -> Option<(S
     while k < limit && (bytes[k] == b' ' || bytes[k] == b'\t') {
         k += 1;
     }
-    if k < limit && (bytes[k] == b'"' || bytes[k] == b'\'') {
-        k += 1;
-    }
+    k = skip_optional_quote(bytes, k, limit);
     let bearer = b"bearer";
     if k + bearer.len() >= limit || !bytes[k..k + bearer.len()].eq_ignore_ascii_case(bearer) {
         return None;
@@ -1907,6 +2152,8 @@ fn scan_bearer_token(bytes: &[u8], start: usize, limit: usize) -> usize {
     let mut saw_redacted_close = false;
     while k < limit {
         let b = bytes[k];
+        // A backslash is never part of a bearer token (RFC 6750 `b64token`); in escaped
+        // text it starts the `\n`, `\r` or `\"` that ends the header value.
         if b.is_ascii_whitespace()
             || b == b'"'
             || b == b'\''
@@ -1917,8 +2164,22 @@ fn scan_bearer_token(bytes: &[u8], start: usize, limit: usize) -> usize {
             || b == b'<'
             || b == b')'
             || b == b'}'
+            || b == b'\\'
         {
             break;
+        }
+        if b == b'[' {
+            // A marker this module wrote is one unit: at the start it is the whole value
+            // (or the prefix of a glued one, checked by the caller); later it ends the
+            // token, exactly as the span it replaced ended the scan before it was written.
+            if let Some(n) = exact_sentinel_len_at(bytes, k, limit) {
+                if k == start {
+                    k += n;
+                    saw_redacted_close = true;
+                    continue;
+                }
+                break;
+            }
         }
         if b == b']' {
             if starts_redacted && !saw_redacted_close {
@@ -1930,6 +2191,7 @@ fn scan_bearer_token(bytes: &[u8], start: usize, limit: usize) -> usize {
         }
         k += 1;
     }
+    tick(k - start);
     k
 }
 
@@ -1970,7 +2232,7 @@ fn match_telegram_bot_token(bytes: &[u8], i: usize, limit: usize) -> Option<(Spa
 
 // Rule 23: Azure Storage AccountKey=[A-Za-z0-9+/=]{40,}
 fn match_azure_account_key(bytes: &[u8], i: usize, limit: usize) -> Option<(Span, usize)> {
-    if i > 0 && is_ident_byte(bytes[i - 1]) {
+    if follows_word_byte(bytes, i, is_ident_byte) {
         return None;
     }
     let pfx = b"accountkey=";
