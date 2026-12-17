@@ -166,11 +166,17 @@ impl StdinWriter {
         Self { done_rx, handle }
     }
 
-    fn finish_by(self, deadline: Instant) {
+    fn finish_by(self, deadline: Instant) -> bool {
         let wait = deadline.saturating_duration_since(Instant::now());
-        if self.done_rx.recv_timeout(wait).is_ok() {
+        let finished = if wait.is_zero() {
+            self.done_rx.try_recv().is_ok()
+        } else {
+            self.done_rx.recv_timeout(wait).is_ok()
+        };
+        if finished {
             let _ = self.handle.join();
         }
+        finished
     }
 }
 
@@ -407,17 +413,15 @@ pub fn run_with_deadline(
             .unwrap_or_default();
         (out, err)
     } else {
-        if let Some(w) = stdin_writer {
-            w.finish_by(deadline);
-        }
+        let stdin_ok = stdin_writer.map(|w| w.finish_by(deadline)).unwrap_or(true);
         let (out, out_eof) = stdout_cap
             .map(|c| c.finish_by(deadline))
             .unwrap_or((Vec::new(), true));
         let (err, err_eof) = stderr_cap
             .map(|c| c.finish_by(deadline))
             .unwrap_or((Vec::new(), true));
-        if !out_eof || !err_eof {
-            // Child exited early while a descendant still held stdout/stderr open past deadline.
+        if !stdin_ok || !out_eof || !err_eof {
+            // Child exited early while a descendant still held a pipe open past deadline.
             timed_out = true;
             kill_process_tree(pid, None);
         }

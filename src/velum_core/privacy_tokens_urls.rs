@@ -78,27 +78,21 @@ pub(super) fn match_url_credentials(bytes: &[u8], i: usize, limit: usize) -> Opt
     let mut last_at: Option<usize> = None;
     let mut saw_colon = false;
 
-    // Scan authority only (never crosses `/`, `?`, `#`, whitespace, unescaped quotes, brackets,
-    // or newline/tab escapes). Permits JSON-escaped `\\` / `\"` and `<` inside the password half
-    // (`user:<pass@host`) while still stopping on HTML tags outside the password.
+    // Scan authority only (never crosses `/`, `?`, `#`, whitespace, unescaped quotes, parens,
+    // or newline/tab escapes). Permits JSON-escaped `\\` / `\"` / `\/` and password chars
+    // `<`, `>`, `{`, `}` once past the first `:` (`user:pass@host`); host is trimmed at the
+    // first `<`, `>`, `{`, `}` after `last_at`.
     while k < limit {
         let b = bytes[k];
         if b == b'\\' {
-            if k + 1 < limit && (bytes[k + 1] == b'\\' || bytes[k + 1] == b'"') {
+            if k + 1 < limit && matches!(bytes[k + 1], b'\\' | b'"' | b'/') {
                 k += 2;
                 continue;
             }
             break;
         }
-        if b == b'<' {
-            if last_at.is_none() && saw_colon {
-                k += 1;
-                continue;
-            }
-            break;
-        }
-        if b == b'>' {
-            if last_at.is_none() && saw_colon && bytes.get(k + 1) == Some(&b'@') {
+        if matches!(b, b'<' | b'>' | b'{' | b'}') {
+            if saw_colon {
                 k += 1;
                 continue;
             }
@@ -113,8 +107,6 @@ pub(super) fn match_url_credentials(bytes: &[u8], i: usize, limit: usize) -> Opt
             || b == b'`'
             || b == b')'
             || b == b'('
-            || b == b'}'
-            || b == b'{'
             || b == b','
             || b == b';'
         {
@@ -127,12 +119,18 @@ pub(super) fn match_url_credentials(bytes: &[u8], i: usize, limit: usize) -> Opt
         }
         k += 1;
     }
-    let auth_end = k;
-    tick(auth_end - auth_start);
+    let scan_end = k;
+    tick(scan_end - auth_start);
     let at_pos = last_at?;
 
-    // Require non-empty host after `@`.
-    if at_pos + 1 >= auth_end {
+    // Trim trailing `<`, `>`, `{`, `}` from the host portion after the final `@`.
+    let raw_host = &bytes[at_pos + 1..scan_end];
+    let host_len = raw_host
+        .iter()
+        .position(|&b| matches!(b, b'<' | b'>' | b'{' | b'}'))
+        .unwrap_or(raw_host.len());
+    let auth_end = at_pos + 1 + host_len;
+    if host_len == 0 {
         return None;
     }
     let host = &bytes[at_pos + 1..auth_end];
@@ -153,8 +151,7 @@ pub(super) fn match_url_credentials(bytes: &[u8], i: usize, limit: usize) -> Opt
     let pass_str = std::str::from_utf8(pass).ok();
     let pass_is_exact_redacted = pass_str.is_some_and(is_exact_redacted_sentinel);
     let pass_is_env_template = pass_str.is_some_and(is_url_env_template);
-    let pass_is_angle_placeholder =
-        pass.len() >= 2 && pass[0] == b'<' && pass[pass.len() - 1] == b'>';
+    let pass_is_angle_placeholder = pass_str.is_some_and(is_url_angle_placeholder);
     if pass_is_env_template
         || pass_is_angle_placeholder
         || pass_is_exact_redacted
@@ -176,7 +173,13 @@ pub(super) fn match_url_credentials(bytes: &[u8], i: usize, limit: usize) -> Opt
 
 fn is_url_env_template(pass: &str) -> bool {
     if let Some(rest) = pass.strip_prefix("${") {
-        return rest.ends_with('}') && rest.len() >= 2;
+        if let Some(inner) = rest.strip_suffix('}') {
+            return !inner.is_empty()
+                && inner
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'_');
+        }
+        return false;
     }
     if let Some(rest) = pass.strip_prefix('$') {
         return !rest.is_empty()
@@ -186,6 +189,44 @@ fn is_url_env_template(pass: &str) -> bool {
                 .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_');
     }
     false
+}
+
+/// Only treat `<...>` as a placeholder when the inner text is a simple placeholder
+/// label (e.g. `<password>`, `<YOUR_PASS>`, `<DB_PASSWORD>`), never a real secret
+/// wrapped in angle brackets like `<Tr0ub4dor&3!>`.
+fn is_url_angle_placeholder(pass: &str) -> bool {
+    let Some(inner) = pass.strip_prefix('<').and_then(|s| s.strip_suffix('>')) else {
+        return false;
+    };
+    if inner.is_empty()
+        || !inner
+            .bytes()
+            .all(|b| b.is_ascii_alphabetic() || b == b'_' || b == b'-' || b == b' ')
+    {
+        return false;
+    }
+    let lower = inner.to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "password"
+            | "pass"
+            | "passwd"
+            | "pwd"
+            | "secret"
+            | "token"
+            | "key"
+            | "api_key"
+            | "apikey"
+            | "placeholder"
+            | "redacted"
+    ) || lower.starts_with("your_")
+        || lower.starts_with("your-")
+        || lower.starts_with("my_")
+        || lower.ends_with("_pass")
+        || lower.ends_with("_password")
+        || lower.ends_with("_secret")
+        || lower.ends_with("_token")
+        || lower.ends_with("_key")
 }
 
 // Rule 16a: Discord webhook URL

@@ -209,11 +209,12 @@ pub fn is_blocked_hostname(host: &str, allow_loopback: bool) -> bool {
         return true;
     }
 
-    // Unwrap optional IPv6 brackets and strip trailing FQDN dots.
-    let unwrapped = if trimmed.starts_with('[') && trimmed.ends_with(']') && trimmed.len() >= 2 {
-        &trimmed[1..trimmed.len() - 1]
+    // Strip trailing FQDN dots first, then unwrap optional IPv6 brackets.
+    let no_dots = trimmed.trim_end_matches('.');
+    let unwrapped = if no_dots.starts_with('[') && no_dots.ends_with(']') && no_dots.len() >= 2 {
+        &no_dots[1..no_dots.len() - 1]
     } else {
-        trimmed
+        no_dots
     };
     let normalized = unwrapped.trim_end_matches('.').to_ascii_lowercase();
     if normalized.is_empty() {
@@ -232,6 +233,7 @@ pub fn is_blocked_hostname(host: &str, allow_loopback: bool) -> bool {
     if normalized == "localhost"
         || normalized.ends_with(".localhost")
         || normalized == "localhost.localdomain"
+        || normalized.ends_with(".localhost.localdomain")
         || normalized == "ip6-localhost"
         || normalized == "ip6-loopback"
     {
@@ -563,6 +565,8 @@ mod tests {
         for priv_ip in ["0xa9fea9fe", "2852039166", "10.1", "167772161"] {
             assert!(is_blocked_hostname(priv_ip, true), "{priv_ip} must block");
         }
+        assert!(is_blocked_hostname("[::1].", false));
+        assert!(is_blocked_hostname("foo.localhost.localdomain", false));
         assert!(!is_blocked_hostname("1572395042", false)); // 93.184.216.34
         let ok = validate_url_syntax("https://Example.COM:8443/v1?a=1#frag").unwrap();
         assert_eq!(

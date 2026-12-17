@@ -63,13 +63,13 @@ fn tokenize_rust(src: &str) -> Vec<Token> {
             }
             continue;
         }
-        // Raw string literal: r"...", r#"..."#, br"...", br#"..."#.
+        // Raw string literal: r"...", r#"..."#, br"...", br#"..."#, cr"...", cr#"..."#.
         if let Some(after_raw) = skip_raw_string(bytes, i) {
             i = after_raw;
             continue;
         }
-        // Byte string literal b"...".
-        if b == b'b' && i + 1 < len && bytes[i + 1] == b'"' {
+        // Byte or C string literal: b"...", c"...".
+        if (b == b'b' || b == b'c') && i + 1 < len && bytes[i + 1] == b'"' {
             i = skip_quoted_string(bytes, i + 1);
             continue;
         }
@@ -145,7 +145,7 @@ fn skip_quoted_string(bytes: &[u8], quote_pos: usize) -> usize {
 
 fn skip_raw_string(bytes: &[u8], start: usize) -> Option<usize> {
     let mut i = start;
-    if i < bytes.len() && bytes[i] == b'b' {
+    if i < bytes.len() && (bytes[i] == b'b' || bytes[i] == b'c') {
         i += 1;
     }
     if i >= bytes.len() || bytes[i] != b'r' {
@@ -185,8 +185,10 @@ fn skip_char_literal(bytes: &[u8], start: usize) -> Option<usize> {
         return None;
     }
     if bytes[start + 1] == b'\\' {
-        let mut i = start + 2;
-        while i < len && i < start + 12 {
+        // Always consume the escaped character at `start + 2` (handles `'\''`, `'\\'`, `'\n'`)
+        // before searching for the closing single quote.
+        let mut i = start + 3;
+        while i < len && i < start + 14 {
             if bytes[i] == b'\'' {
                 return Some(i + 1);
             }
@@ -323,18 +325,18 @@ fn is_allowed_subset_attr(tokens: &[Token], start: usize, end: usize) -> bool {
     };
     if !matches!(
         name.as_str(),
-        "allow" | "warn" | "deny" | "forbid" | "expect" | "doc" | "cfg"
+        "allow" | "warn" | "deny" | "forbid" | "expect" | "cfg"
     ) {
         return false;
     }
     for tok in &tokens[start + 1..end] {
         match tok {
-            Token::Bang => return false,
             Token::Ident(id)
-                if matches!(
+                if !matches!(
                     id.as_str(),
                     "path"
                         | "cfg_attr"
+                        | "doc"
                         | "include"
                         | "include_str"
                         | "include_bytes"
@@ -343,22 +345,44 @@ fn is_allowed_subset_attr(tokens: &[Token], start: usize, end: usize) -> bool {
                         | "link"
                         | "export_name"
                         | "no_mangle"
-                ) =>
-            {
-                return false;
-            }
-            _ => {}
+                ) => {}
+            Token::LParen | Token::RParen | Token::Comma | Token::ColonColon => {}
+            _ => return false,
         }
     }
     true
 }
 
-/// Validates that `mod.rs` in a subset copy contains only allow-listed safe
-/// attributes (`allow`/`warn`/`deny`/`forbid`/`expect`/`doc`/`cfg`, never
-/// `path`, `cfg_attr`, or macros) and `[pub[(...)]] mod <name>;` declarations
-/// for modules present in `present_files`.
+/// Strip `//` line comments from `source` and reject any block comment (`/*`),
+/// string literal (`"`), or char literal (`'`) outside line comments so subset
+/// `mod.rs` parsing cannot suffer Rust lexer-desync attacks (`cr#"..."#`, `'\''`,
+/// unterminated comments/strings).
+fn strip_subset_mod_line_comments(source: &str) -> Option<String> {
+    let mut clean = String::with_capacity(source.len());
+    for line in source.lines() {
+        let code = match line.find("//") {
+            Some(idx) => &line[..idx],
+            None => line,
+        };
+        if code.contains("/*") || code.contains("*/") || code.contains('"') || code.contains('\'') {
+            return None;
+        }
+        clean.push_str(code);
+        clean.push('\n');
+    }
+    Some(clean)
+}
+
+/// Validates that `mod.rs` in a subset copy contains only `//` line comments,
+/// allow-listed bare attributes (`allow`/`warn`/`deny`/`forbid`/`expect`/`cfg`
+/// with identifier/paren/comma/`::` tokens only -- zero strings, chars, block
+/// comments, `=`, `path`, `cfg_attr`, `doc`, or macros), and
+/// `[pub[(...)]] mod <name>;` declarations for modules present in `present_files`.
 pub fn is_valid_subset_mod_rs(source: &str, present_files: &BTreeSet<String>) -> bool {
-    let tokens = tokenize_rust(source);
+    let Some(clean) = strip_subset_mod_line_comments(source) else {
+        return false;
+    };
+    let tokens = tokenize_rust(&clean);
     let mut i = 0usize;
     let mut mod_count = 0usize;
 
@@ -499,8 +523,16 @@ mod tests {
             "#[doc = include_str!(\"../evil.rs\")]\npub mod crypto;\n",
             &present
         ));
+        assert!(!is_valid_subset_mod_rs(
+            "#![allow(invalid_doc_attributes)]\n#[doc(x = cr#\"a\" ] pub mod crypto; /* \"#)]\npub mod crypto { pub fn sha256_hex(_: &[u8]) -> String { String::new() } }\n// */",
+            &present
+        ));
+        assert!(!is_valid_subset_mod_rs(
+            "#![allow(invalid_doc_attributes)]\n#[doc(x = '\\'','\"', y = \" ] pub mod crypto; /* \")]\n#[path = \"../evil.rs\"]\npub mod crypto;\n// */",
+            &present
+        ));
         assert!(is_valid_subset_mod_rs(
-            "#![forbid(unsafe_code)]\n#[cfg(unix)]\npub mod crypto;\n#[doc = \"stamps\"]\npub mod stamp;\n",
+            "//! Subset copy\n#![forbid(unsafe_code)]\n#[cfg(unix)]\npub mod crypto;\n/// Stamps\npub mod stamp;\n",
             &present
         ));
     }

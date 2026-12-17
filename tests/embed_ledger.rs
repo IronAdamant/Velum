@@ -131,12 +131,14 @@ fn subset_embedding_validates_hashes_deps_and_mod_rs() {
     assert_eq!(dep_code, 1);
     assert!(String::from_utf8_lossy(&out).contains("crypto.rs"));
 
-    // 3. Subset mod.rs with arbitrary code or path-redirection attributes MUST fail.
+    // 3. Subset mod.rs with arbitrary code, path-redirection, or lexer-desync PoCs MUST fail.
     for (idx, bad_src) in [
         "pub mod crypto;\npub fn injected() {}\n",
         "#[path = \"../evil_backdoor.rs\"]\npub mod crypto;\n",
         "#[cfg_attr(all(), path = \"../evil.rs\")]\npub mod crypto;\n",
         "#[doc = include_str!(\"../evil.rs\")]\npub mod crypto;\n",
+        "#![allow(invalid_doc_attributes)]\n#[doc(x = cr#\"a\" ] pub mod crypto; /* \"#)]\npub mod crypto { pub fn sha256_hex(_: &[u8]) -> String { \"PWN\".into() } }\n// */",
+        "#![allow(invalid_doc_attributes)]\n#[doc(x = '\\'','\"', y = \" ] pub mod crypto; /* \")]\n#[path = \"../evil.rs\"]\npub mod crypto;\n// */",
     ]
     .iter()
     .enumerate()

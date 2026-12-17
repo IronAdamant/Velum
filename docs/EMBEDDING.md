@@ -30,7 +30,7 @@ Common subsets:
 
 1. Normalises CRLF (`\r\n`) to LF (`\n`) and checks every copied file's SHA-256 against the per-file ledger in `conformance/core-stamps.txt`.
 2. Scans every present file for sibling `super::<module>` references and fails if any required sibling file is missing from `<DIR>`.
-3. For a full copy, verifies `mod.rs` by exact hash. For a strict subset copy, allows a `mod.rs` containing only allow-listed safe attributes (`allow`, `warn`, `deny`, `forbid`, `expect`, `doc`, `cfg` -- strictly rejecting `#[path]`, `#[cfg_attr]`, macros, and any other attribute or code) and `pub mod <present>;` declarations.
+3. For a full copy, verifies `mod.rs` by exact hash. For a strict subset copy, allows a `mod.rs` containing only `//` line comments, allow-listed bare attributes (`allow`, `warn`, `deny`, `forbid`, `expect`, `cfg` with identifier/paren/comma/`::` tokens only -- zero strings, chars, block comments, `=`, `path`, `cfg_attr`, `doc`, or macros), and `pub mod <present>;` declarations.
 4. Prints which release the copy matches (`release=<ver> kind=<full|subset>`) and exits `0`, or exits `1` naming every modified, extra, or missing file.
 
 ## 2. Stamp Format and Release Ledger

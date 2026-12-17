@@ -197,35 +197,72 @@ pub(super) fn scan_context_assignments(input: &str, covered: &[Span]) -> Vec<Spa
         }
 
         let raw_val = &input[val_start..val_end];
-        // Chained assignment (`secret: awsSecretAccessKey=<value>`, `secret: foo=<value>`):
-        // when an unquoted scan stops at a mid-token `=` right after a plain identifier, never
-        // redact the inner key name. If the inner key is itself sensitive, advance so it is
-        // scanned with its own rule; otherwise redact the RHS value after `=` under `kind`.
-        if quote_kind.is_none()
-            && val_end < len
-            && bytes[val_end] == b'='
-            && is_chained_key_ident(raw_val)
-        {
-            if classify_sensitive_ident(raw_val).is_some() {
+        // Chained assignment (`secret: awsSecretAccessKey=<val>`, `secret: dbPassword="<val>"`,
+        // `password: prod_key_2026: <val>`, `secret: custom = <val>`, `secret: custom="<val>"`):
+        // when an unquoted plain identifier is followed by `=` or `:` (not `://`), never redact
+        // the inner key name. If the inner key is itself sensitive, advance so it is scanned with
+        // its own rule; otherwise scan its quoted or unquoted RHS under the outer `kind`.
+        if quote_kind.is_none() && is_chained_key_ident(raw_val) {
+            let mut sep = val_end;
+            while sep < len && (bytes[sep] == b' ' || bytes[sep] == b'\t') {
+                sep += 1;
+            }
+            let is_eq = sep < len && bytes[sep] == b'=' && bytes.get(sep + 1) != Some(&b'=');
+            let is_colon = sep < len
+                && bytes[sep] == b':'
+                && !(sep + 2 < len && bytes[sep + 1] == b'/' && bytes[sep + 2] == b'/');
+            if is_eq || is_colon {
+                if classify_sensitive_ident(raw_val).is_some() {
+                    i = ident_end;
+                    continue;
+                }
+                let mut rhs_k = sep + 1;
+                if bytes[sep] == b':' && rhs_k < len && bytes[rhs_k] == b'=' {
+                    rhs_k += 1;
+                }
+                while rhs_k < len && (bytes[rhs_k] == b' ' || bytes[rhs_k] == b'\t') {
+                    rhs_k += 1;
+                }
+                if let Some(oq) = starts_with_open_quote(input, rhs_k) {
+                    let inner_start = rhs_k + oq.open_len;
+                    if let Ok((inner_end, after_close)) =
+                        find_closing_quote(input, inner_start, &oq.close)
+                    {
+                        if inner_start < inner_end
+                            && !overlaps_any(covered, inner_start, inner_end)
+                            && should_redact_context_value(
+                                &input[inner_start..inner_end],
+                                kind,
+                                true,
+                            )
+                        {
+                            spans.push(Span {
+                                start: inner_start,
+                                end: inner_end,
+                                rule: kind.rule_name(),
+                            });
+                            i = after_close.max(ident_end);
+                            continue;
+                        }
+                    }
+                } else {
+                    let rhs_end = scan_unquoted_value(bytes, rhs_k, len);
+                    if rhs_k < rhs_end
+                        && !overlaps_any(covered, rhs_k, rhs_end)
+                        && should_redact_context_value(&input[rhs_k..rhs_end], kind, false)
+                    {
+                        spans.push(Span {
+                            start: rhs_k,
+                            end: rhs_end,
+                            rule: kind.rule_name(),
+                        });
+                        i = rhs_end.max(ident_end);
+                        continue;
+                    }
+                }
                 i = ident_end;
                 continue;
             }
-            let rhs_start = val_end + 1;
-            let rhs_end = scan_unquoted_value(bytes, rhs_start, len);
-            if rhs_start < rhs_end
-                && !overlaps_any(covered, rhs_start, rhs_end)
-                && should_redact_context_value(&input[rhs_start..rhs_end], kind, false)
-            {
-                spans.push(Span {
-                    start: rhs_start,
-                    end: rhs_end,
-                    rule: kind.rule_name(),
-                });
-                i = rhs_end.max(ident_end);
-                continue;
-            }
-            i = ident_end;
-            continue;
         }
         if !raw_val.eq_ignore_ascii_case(ident)
             && should_redact_context_value(raw_val, kind, quote_kind.is_some())
@@ -469,14 +506,13 @@ fn scan_unquoted_value(bytes: &[u8], start: usize, limit: usize) -> usize {
         }
         if b == b'=' {
             // Allow trailing base64 padding `=` or `==` only when immediately followed by
-            // another `=` or a stop delimiter / end-of-input; stop at mid-token `=`.
+            // whitespace/punctuation/end-of-input (NEVER before an opening quote `="`, `='`,
+            // `` =` ``, which is a `key="value"` assignment).
+            let is_pad_delim =
+                |c: u8| c.is_ascii_whitespace() || matches!(c, b',' | b';' | b')' | b'}' | b']');
             let next_ok = k + 1 >= limit
-                || is_unquoted_stop_byte(bytes[k + 1])
-                || bytes[k + 1] == b']'
-                || (bytes[k + 1] == b'='
-                    && (k + 2 >= limit
-                        || is_unquoted_stop_byte(bytes[k + 2])
-                        || bytes[k + 2] == b']'));
+                || is_pad_delim(bytes[k + 1])
+                || (bytes[k + 1] == b'=' && (k + 2 >= limit || is_pad_delim(bytes[k + 2])));
             if !next_ok {
                 break;
             }

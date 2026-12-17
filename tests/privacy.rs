@@ -449,6 +449,33 @@ fn chained_inner_keys_and_special_url_passwords_are_redacted() {
             "xK9mP2vQ8nL4wR7t9aB",
             "auth_token_2=",
         ),
+        (
+            "secret: awsSecretAccessKey=\"wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY\"",
+            "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+            "awsSecretAccessKey=",
+        ),
+        (
+            "secret: dbPassword=\"Tr0ub4dor&3!\"",
+            "Tr0ub4dor&3!",
+            "dbPassword=",
+        ),
+        (
+            "password: prod_key_2026: wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+            "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+            "prod_key_2026:",
+        ),
+        (
+            "secret: customField: Tr0ub4dor&3!",
+            "Tr0ub4dor&3!",
+            "customField:",
+        ),
+        ("secret: custom=\"Tr0ub4dor&3!\"", "Tr0ub4dor&3!", "custom="),
+        (
+            "secret: custom_field: Tr0ub4dor&3!",
+            "Tr0ub4dor&3!",
+            "custom_field:",
+        ),
+        ("secret: custom = Tr0ub4dor&3!", "Tr0ub4dor&3!", "custom ="),
     ];
     for (input, secret, kept_key) in chained {
         let res = redact(input, PrivacyMode::Strict).expect("redact");
@@ -490,6 +517,27 @@ fn chained_inner_keys_and_special_url_passwords_are_redacted() {
         (
             r#"{"url":"https://admin:My\"S3cr3tPass!@db.example.invalid/app"}"#,
             r#"My\"S3cr3tPass!"#,
+        ),
+        (
+            r#"{"url":"https://admin:My\/S3cr3tPass!@db.example.invalid/app"}"#,
+            r#"My\/S3cr3tPass!"#,
+        ),
+        ("https://admin:<abc>def@db.example.invalid/app", "<abc>def"),
+        (
+            "https://admin:My>S3cr3tPass!@db.example.invalid/app",
+            "My>S3cr3tPass!",
+        ),
+        (
+            "https://admin:<Tr0ub4dor&3!>@db.example.invalid/app",
+            "<Tr0ub4dor&3!>",
+        ),
+        (
+            "https://admin:My{S3cr3t}Pass@db.example.invalid/app",
+            "My{S3cr3t}Pass",
+        ),
+        (
+            "https://admin:p@ss<word@host.example.invalid/app",
+            "ss<word",
         ),
     ];
     for (input, secret) in urls {
