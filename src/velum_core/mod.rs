@@ -16,3 +16,5 @@ pub mod ssrf;
 pub mod stamp;
 pub mod toml;
 pub mod unicode;
+pub mod unicode_nfkc;
+pub mod unicode_tables;
