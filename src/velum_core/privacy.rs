@@ -518,66 +518,66 @@ mod tests {
             chunk.repeat(count)
         };
 
-        let patterns: Vec<(&str, String)> = vec![
+        let patterns: &[(&str, &str)] = &[
             (
                 "pem_unclosed_markers",
-                ["-----BEGIN RSA ", "PRIVATE KEY-----\n"].concat(),
+                concat!("-----BEGIN RSA ", "PRIVATE KEY-----\n"),
             ),
-            (
-                "pem_header_near_miss",
-                "-----BEGIN AAAAAAAAAAAAAAAAAAAA".to_string(),
-            ),
-            (
-                "jwt_near_miss",
-                "eyJaaaaaaaaaaa.eyJaaaaaaaaaaa.a ".to_string(),
-            ),
-            ("azure_accountkey_repeats", "AccountKey=".to_string()),
-            ("sendgrid_near_miss", "SG.SG.SG.SG.".to_string()),
+            ("pem_header_near_miss", "-----BEGIN AAAAAAAAAAAAAAAAAAAA"),
+            ("jwt_near_miss", "eyJaaaaaaaaaaa.eyJaaaaaaaaaaa.a "),
+            ("azure_accountkey_repeats", "AccountKey="),
+            ("sendgrid_near_miss", "SG.SG.SG.SG."),
             (
                 "url_scheme_repeats",
-                "https://https://postgres://user:pass ".to_string(),
+                "https://https://postgres://user:pass ",
             ),
-            ("openai_sk_repeats", "sk-sk-sk-proj-sk-ant-".to_string()),
+            ("openai_sk_repeats", "sk-sk-sk-proj-sk-ant-"),
             (
                 "pass3_unclosed_quotes_multiline",
-                "password = \"unclosed_value\n".to_string(),
+                "password = \"unclosed_value\n",
             ),
             (
                 "pass3_unclosed_quotes_singleline",
-                "password = \"unclosed_value ".to_string(),
+                "password = \"unclosed_value ",
             ),
             (
                 "pass3_unclosed_escaped_quotes",
-                "password = \\\"unclosed_value ".to_string(),
+                "password = \\\"unclosed_value ",
             ),
             (
                 "pass3_nested_curly_quotes",
-                "password = \u{201C}word one two three ".to_string(),
+                "password = \u{201C}word one two three ",
             ),
-            ("pass3_pwd_eq_chain", "pwd=aaaaaaa=".to_string()),
-            ("pass3_pwd_colon_chain", "pwd:aaaaaaa:".to_string()),
+            ("pass3_chained_curly_unclosed", "secret: foo=\u{201C}x "),
             (
-                "pass3_key_assignments",
-                "api_key = xxxxxxxxxx; ".to_string(),
+                "pass3_chained_curly_closed",
+                "secret: foo=\u{201C}placeholder ",
             ),
+            ("pass3_chained_single_curly", "secret: foo=\u{2018}x "),
+            ("pass3_pwd_eq_chain", "pwd=aaaaaaa="),
+            ("pass3_pwd_colon_chain", "pwd:aaaaaaa:"),
+            ("pass3_key_assignments", "api_key = xxxxxxxxxx; "),
             (
                 "pass3_chained_secret_keys",
-                "secret: AWS_SECRET_ACCESS_KEY=placeholder ".to_string(),
+                "secret: AWS_SECRET_ACCESS_KEY=placeholder ",
             ),
-            ("telegram_digits", "1234567890".to_string()),
+            ("telegram_digits", "1234567890"),
             (
                 "bearer_adjacent_pem",
-                ["Authorization:Bearer a-----BEGIN ", "PRIVATE KEY----- "].concat(),
+                concat!("Authorization:Bearer a-----BEGIN ", "PRIVATE KEY----- "),
             ),
         ];
 
         let small_bytes = 8 * 1024;
         let large_bytes = 32 * 1024;
 
-        for (name, chunk) in patterns {
-            let mut p_small = make_size(&chunk, small_bytes);
-            let mut p_large = make_size(&chunk, large_bytes);
-            if name == "pass3_nested_curly_quotes" {
+        for &(name, chunk) in patterns {
+            let mut p_small = make_size(chunk, small_bytes);
+            let mut p_large = make_size(chunk, large_bytes);
+            if matches!(
+                name,
+                "pass3_nested_curly_quotes" | "pass3_chained_curly_closed"
+            ) {
                 p_small.push('\u{201D}');
                 p_large.push('\u{201D}');
             }

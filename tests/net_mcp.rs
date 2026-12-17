@@ -815,7 +815,7 @@ fn os_tools_probe_ledger_and_deadline() {
             "cmd",
             &[
                 "/C",
-                "start /B powershell -NoProfile -NonInteractive -Command Start-Sleep 4",
+                "start /B powershell -NoProfile -NonInteractive -Command Start-Sleep 2",
             ],
             None,
             Duration::from_millis(300),
@@ -831,6 +831,33 @@ fn os_tools_probe_ledger_and_deadline() {
         assert!(
             elapsed2 < Duration::from_secs(2),
             "early-exit parent must not hang past deadline, took {elapsed2:?}"
+        );
+
+        // 3. Early-exiting parent with grandchild holding stdin blocked on a 512 KiB write
+        // (stdout/stderr redirected to NUL) MUST time out and return promptly.
+        let big_stdin = vec![b'x'; 512 * 1024];
+        let start3 = Instant::now();
+        let early_stdin = run_with_deadline(
+            "cmd",
+            &[
+                "/C",
+                "start /B powershell -NoProfile -NonInteractive -Command Start-Sleep 2 >NUL 2>&1",
+            ],
+            Some(&big_stdin),
+            Duration::from_millis(300),
+            4096,
+            &[],
+        )
+        .expect("spawn early-exit stdin cmd");
+        let elapsed3 = start3.elapsed();
+        assert!(
+            early_stdin.timed_out,
+            "early-exit parent with blocked 512 KiB stdin must time out"
+        );
+        assert_eq!(early_stdin.exit_code, -1);
+        assert!(
+            elapsed3 < Duration::from_secs(2),
+            "blocked stdin deadline must return promptly, took {elapsed3:?}"
         );
     }
 }

@@ -568,4 +568,135 @@ fn chained_inner_keys_and_special_url_passwords_are_redacted() {
         assert!(!res.rejected, "placeholder URL must stay clean: {safe_url}");
         assert_eq!(res.text, safe_url);
     }
+
+    // Pass 3 regressions: single-`=` and double-`==` unquoted base64 secrets before
+    // punctuation/HTML/query/JSON closing quotes must redact without leaking, and
+    // multi-hop chained assignments must preserve inner keys while redacting the secret.
+    let b64_cases = [
+        (
+            "secret=YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXo=.",
+            "secret=[REDACTED:context_secret].",
+        ),
+        (
+            "secret=YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXo==.",
+            "secret=[REDACTED:context_secret].",
+        ),
+        (
+            "secret=YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXo=&other=1",
+            "secret=[REDACTED:context_secret]&other=1",
+        ),
+        (
+            "<span>secret=YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXo=</span>",
+            "<span>secret=[REDACTED:context_secret]</span>",
+        ),
+        (
+            "secret=YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXo=!",
+            "secret=[REDACTED:context_secret]!",
+        ),
+        (
+            "secret=YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXo=?",
+            "secret=[REDACTED:context_secret]?",
+        ),
+        (
+            "secret=YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXo=|end",
+            "secret=[REDACTED:context_secret]|end",
+        ),
+        (
+            "secret=YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXo=/end",
+            "secret=[REDACTED:context_secret]/end",
+        ),
+        (
+            r#"{"msg":"secret=YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXo="}"#,
+            r#"{"msg":"secret=[REDACTED:context_secret]"}"#,
+        ),
+        (
+            r#"{"msg":"secret=YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXo=","ok":true}"#,
+            r#"{"msg":"secret=[REDACTED:context_secret]","ok":true}"#,
+        ),
+        (
+            r#"\"secret=YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXo=\""#,
+            r#"\"secret=[REDACTED:context_secret]\""#,
+        ),
+    ];
+    for (input, expected) in b64_cases {
+        let res = redact(input, PrivacyMode::Strict).expect("redact");
+        assert!(
+            res.rejected,
+            "strict mode must reject base64 secret: {input}"
+        );
+        assert_eq!(
+            res.text, expected,
+            "unexpected base64 redaction for {input}"
+        );
+        let second = redact(&res.text, PrivacyMode::Redact).expect("second pass");
+        assert_eq!(second.text, res.text, "must be idempotent for {input}");
+    }
+
+    let triple_chained = [
+        (
+            "secret: wrapper: awsSecretAccessKey=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+            "awsSecretAccessKey",
+            "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+        ),
+        (
+            r#"secret: a: b: c = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY""#,
+            "c =",
+            "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+        ),
+    ];
+    for (input, kept, secret) in triple_chained {
+        let res = redact(input, PrivacyMode::Strict).expect("redact");
+        assert!(
+            res.rejected,
+            "strict mode must reject triple chain: {input}"
+        );
+        assert!(res.text.contains(kept), "kept {kept:?} in {:?}", res.text);
+        assert!(
+            !res.text.contains(secret),
+            "leaked {secret:?} in {:?}",
+            res.text
+        );
+        let second = redact(&res.text, PrivacyMode::Redact).expect("second pass");
+        assert_eq!(second.text, res.text, "must be idempotent for {input}");
+    }
+
+    // Pass 3 regressions: URL credentials followed by HTML/braces/escaped JSON paths and
+    // trailing `@` must never fail open or over-redact adjacent HTML/email text.
+    let url_boundary_cases = [
+        (
+            "<p>https://admin:MyS3cr3tPass!@db.example<br>email:@<end>",
+            "<p>https://[REDACTED:url_credentials]@db.example<br>email:@<end>",
+        ),
+        (
+            "https://admin:MyS3cr3tPass!@db.example>foo@",
+            "https://[REDACTED:url_credentials]@db.example>foo@",
+        ),
+        (
+            "{url:https://admin:MyS3cr3tPass!@db.example}{x:@}",
+            "{url:https://[REDACTED:url_credentials]@db.example}{x:@}",
+        ),
+        (
+            r#"{"url":"https://admin:MyS3cr3tPass!@db.example\/users\/@"}"#,
+            r#"{"url":"https://[REDACTED:url_credentials]@db.example\/users\/@"}"#,
+        ),
+        (
+            "<p>https://admin:MyS3cr3tPass!@db.example<br>alice@corp.com</p>",
+            "<p>https://[REDACTED:url_credentials]@db.example<br>alice@corp.com</p>",
+        ),
+        (
+            "<p>https://admin:MyS3cr3tPass!@db<br>alice@corp.com</p>",
+            "<p>https://[REDACTED:url_credentials]@db<br>alice@corp.com</p>",
+        ),
+        (
+            "https://admin:MyS3cr3tPass!@db.example@",
+            "https://[REDACTED:url_credentials]@db.example@",
+        ),
+    ];
+    for (input, expected) in url_boundary_cases {
+        let res = redact(input, PrivacyMode::Strict).expect("redact");
+        assert!(res.rejected, "strict mode must reject URL: {input}");
+        assert_eq!(res.text, expected, "unexpected URL redaction for {input}");
+        let second = redact(&res.text, PrivacyMode::Redact).expect("second pass");
+        assert_eq!(second.text, res.text, "must be idempotent for {input}");
+    }
 }

@@ -76,15 +76,22 @@ pub(super) fn match_url_credentials(bytes: &[u8], i: usize, limit: usize) -> Opt
     let auth_start = i + scheme_len;
     let mut k = auth_start;
     let mut last_at: Option<usize> = None;
+    let mut best_at: Option<(usize, usize)> = None;
     let mut saw_colon = false;
 
     // Scan authority only (never crosses `/`, `?`, `#`, whitespace, unescaped quotes, parens,
-    // or newline/tab escapes). Permits JSON-escaped `\\` / `\"` / `\/` and password chars
-    // `<`, `>`, `{`, `}` once past the first `:` (`user:pass@host`); host is trimmed at the
-    // first `<`, `>`, `{`, `}` after `last_at`.
+    // or newline/tab escapes). Permits JSON-escaped `\\` / `\"` / `\/` and `<`, `>`, `{`, `}`
+    // inside the password portion; once past `@` + a likely URL host, structural delimiters
+    // terminate the authority so adjacent HTML, JSON paths, or trailing `@` cannot cause
+    // over-redaction or fail-open leaks.
     while k < limit {
         let b = bytes[k];
         if b == b'\\' {
+            if let Some(at) = last_at {
+                if is_valid_url_host(&bytes[at + 1..k]) {
+                    break;
+                }
+            }
             if k + 1 < limit && matches!(bytes[k + 1], b'\\' | b'"' | b'/') {
                 k += 2;
                 continue;
@@ -92,11 +99,16 @@ pub(super) fn match_url_credentials(bytes: &[u8], i: usize, limit: usize) -> Opt
             break;
         }
         if matches!(b, b'<' | b'>' | b'{' | b'}') {
-            if saw_colon {
-                k += 1;
-                continue;
+            if !saw_colon {
+                break;
             }
-            break;
+            if let Some(at) = last_at {
+                if is_likely_url_host(&bytes[at + 1..k], b, &bytes[k..limit]) {
+                    break;
+                }
+            }
+            k += 1;
+            continue;
         }
         if b == b'/'
             || b == b'?'
@@ -115,28 +127,20 @@ pub(super) fn match_url_credentials(bytes: &[u8], i: usize, limit: usize) -> Opt
         if b == b':' {
             saw_colon = true;
         } else if b == b'@' {
+            if let Some(prev_at) = last_at {
+                if let Some(host_end) = valid_host_end(bytes, prev_at, k) {
+                    best_at = Some((prev_at, host_end));
+                }
+            }
             last_at = Some(k);
         }
         k += 1;
     }
     let scan_end = k;
     tick(scan_end - auth_start);
-    let at_pos = last_at?;
-
-    // Trim trailing `<`, `>`, `{`, `}` from the host portion after the final `@`.
-    let raw_host = &bytes[at_pos + 1..scan_end];
-    let host_len = raw_host
-        .iter()
-        .position(|&b| matches!(b, b'<' | b'>' | b'{' | b'}'))
-        .unwrap_or(raw_host.len());
-    let auth_end = at_pos + 1 + host_len;
-    if host_len == 0 {
-        return None;
-    }
-    let host = &bytes[at_pos + 1..auth_end];
-    if !host.iter().any(|&b| b.is_ascii_alphanumeric() || b == b'[') {
-        return None;
-    }
+    let (at_pos, auth_end) = last_at
+        .and_then(|at| valid_host_end(bytes, at, scan_end).map(|end| (at, end)))
+        .or(best_at)?;
 
     // Require `user:pass` before `@` (first `:` separates user and pass).
     let userinfo = &bytes[auth_start..at_pos];
@@ -169,6 +173,64 @@ pub(super) fn match_url_credentials(bytes: &[u8], i: usize, limit: usize) -> Opt
         },
         auth_end,
     ))
+}
+
+fn is_valid_url_host(host: &[u8]) -> bool {
+    !host.is_empty()
+        && host.iter().any(|&b| b.is_ascii_alphanumeric() || b == b'[')
+        && host.iter().all(|&b| {
+            b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b':' | b'[' | b']' | b'_' | b'%')
+        })
+}
+
+fn valid_host_end(bytes: &[u8], at_pos: usize, scan_end: usize) -> Option<usize> {
+    let raw_host = &bytes[at_pos + 1..scan_end];
+    let host_len = raw_host
+        .iter()
+        .position(|&b| matches!(b, b'<' | b'>' | b'{' | b'}' | b'\\'))
+        .unwrap_or(raw_host.len());
+    let host = &raw_host[..host_len];
+    is_valid_url_host(host).then_some(at_pos + 1 + host_len)
+}
+
+fn looks_like_html_tag(rest: &[u8]) -> bool {
+    if rest.len() < 3 || rest[0] != b'<' {
+        return false;
+    }
+    let start = if rest[1] == b'/' { 2 } else { 1 };
+    if start >= rest.len() || !rest[start].is_ascii_alphabetic() {
+        return false;
+    }
+    let max_end = rest.len().min(32);
+    for &b in &rest[start + 1..max_end] {
+        if b == b'>' {
+            return true;
+        }
+        if !(b.is_ascii_alphanumeric() || matches!(b, b'-' | b'/' | b'_' | b':')) {
+            return false;
+        }
+    }
+    false
+}
+
+fn is_likely_url_host(host: &[u8], delim: u8, rest: &[u8]) -> bool {
+    if !is_valid_url_host(host) {
+        return false;
+    }
+    if host.contains(&b'.')
+        || host.starts_with(b"[")
+        || host.eq_ignore_ascii_case(b"localhost")
+        || matches!(delim, b'>' | b'}')
+    {
+        return true;
+    }
+    if let Some(colon) = host.iter().rposition(|&b| b == b':') {
+        let port = &host[colon + 1..];
+        if !port.is_empty() && port.iter().all(|&b| b.is_ascii_digit()) {
+            return true;
+        }
+    }
+    delim == b'<' && looks_like_html_tag(rest)
 }
 
 fn is_url_env_template(pass: &str) -> bool {
