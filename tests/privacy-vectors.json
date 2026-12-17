@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "count": 230,
+  "count": 252,
   "vectors": [
     {
       "id": "pem-rsa-001",
@@ -4056,8 +4056,8 @@
       ]
     },
     {
-      "id": "ab1794-redacted-glue-001",
-      "category": "anti_bypass_1794",
+      "id": "anti-bypass-redacted-glue-001",
+      "category": "anti_bypass",
       "kind": "redact",
       "mode": "redact",
       "expected_rules": [
@@ -4090,8 +4090,8 @@
       ]
     },
     {
-      "id": "ab1794-redacted-glue-unquoted-002",
-      "category": "anti_bypass_1794",
+      "id": "anti-bypass-redacted-glue-unquoted-002",
+      "category": "anti_bypass",
       "kind": "redact",
       "mode": "redact",
       "expected_rules": [
@@ -4123,8 +4123,8 @@
       ]
     },
     {
-      "id": "ab1794-redacted-glue-fake-rule-003",
-      "category": "anti_bypass_1794",
+      "id": "anti-bypass-redacted-glue-fake-rule-003",
+      "category": "anti_bypass",
       "kind": "redact",
       "mode": "redact",
       "expected_rules": [
@@ -4157,8 +4157,8 @@
       ]
     },
     {
-      "id": "ab1794-redacted-smuggle-inner-004",
-      "category": "anti_bypass_1794",
+      "id": "anti-bypass-redacted-smuggle-inner-004",
+      "category": "anti_bypass",
       "kind": "redact",
       "mode": "redact",
       "expected_rules": [
@@ -4190,8 +4190,8 @@
       ]
     },
     {
-      "id": "ab1794-redacted-lower-glue-005",
-      "category": "anti_bypass_1794",
+      "id": "anti-bypass-redacted-lower-glue-005",
+      "category": "anti_bypass",
       "kind": "redact",
       "mode": "redact",
       "expected_rules": [
@@ -4222,8 +4222,8 @@
       ]
     },
     {
-      "id": "ab1794-redacted-unclosed-006",
-      "category": "anti_bypass_1794",
+      "id": "anti-bypass-redacted-unclosed-006",
+      "category": "anti_bypass",
       "kind": "redact",
       "mode": "redact",
       "expected_rules": [
@@ -4255,8 +4255,8 @@
       ]
     },
     {
-      "id": "ab1794-redacted-p2-bracket-007",
-      "category": "anti_bypass_1794",
+      "id": "anti-bypass-redacted-p2-bracket-007",
+      "category": "anti_bypass",
       "kind": "redact",
       "mode": "redact",
       "expected_text": "[REDACTED][REDACTED:aws_access_key]",
@@ -4276,8 +4276,8 @@
       ]
     },
     {
-      "id": "ab1794-redacted-p2-direct-008",
-      "category": "anti_bypass_1794",
+      "id": "anti-bypass-redacted-p2-direct-008",
+      "category": "anti_bypass",
       "kind": "redact",
       "mode": "redact",
       "expected_text": "[REDACTED[REDACTED:aws_access_key]",
@@ -4297,8 +4297,8 @@
       ]
     },
     {
-      "id": "ab1794-redacted-p2-under-009",
-      "category": "anti_bypass_1794",
+      "id": "anti-bypass-redacted-p2-under-009",
+      "category": "anti_bypass",
       "kind": "redact",
       "mode": "redact",
       "expected_text": "[REDACTED_[REDACTED:github_token]",
@@ -4323,8 +4323,8 @@
       ]
     },
     {
-      "id": "ab1794-redacted-bearer-010",
-      "category": "anti_bypass_1794",
+      "id": "anti-bypass-redacted-bearer-010",
+      "category": "anti_bypass",
       "kind": "redact",
       "mode": "redact",
       "expected_rules": [
@@ -4363,8 +4363,8 @@
       ]
     },
     {
-      "id": "ab1794-nonascii-emoji-pad-011",
-      "category": "anti_bypass_1794",
+      "id": "anti-bypass-nonascii-emoji-pad-011",
+      "category": "anti_bypass",
       "kind": "redact",
       "mode": "redact",
       "expected_rules": [
@@ -4395,8 +4395,8 @@
       ]
     },
     {
-      "id": "ab1794-nonascii-dilution-012",
-      "category": "anti_bypass_1794",
+      "id": "anti-bypass-nonascii-dilution-012",
+      "category": "anti_bypass",
       "kind": "redact",
       "mode": "redact",
       "expected_rules": [
@@ -4445,8 +4445,8 @@
       ]
     },
     {
-      "id": "ab1794-nonascii-unquoted-013",
-      "category": "anti_bypass_1794",
+      "id": "anti-bypass-nonascii-unquoted-013",
+      "category": "anti_bypass",
       "kind": "redact",
       "mode": "redact",
       "expected_rules": [
@@ -4474,8 +4474,8 @@
       ]
     },
     {
-      "id": "ab1794-nonascii-cjk-space-014",
-      "category": "anti_bypass_1794",
+      "id": "anti-bypass-nonascii-cjk-space-014",
+      "category": "anti_bypass",
       "kind": "redact",
       "mode": "redact",
       "expected_rules": [
@@ -4506,8 +4506,8 @@
       ]
     },
     {
-      "id": "ab1794-nonascii-emdash-015",
-      "category": "anti_bypass_1794",
+      "id": "anti-bypass-nonascii-emdash-015",
+      "category": "anti_bypass",
       "kind": "redact",
       "mode": "redact",
       "expected_rules": [
@@ -4537,8 +4537,8 @@
       ]
     },
     {
-      "id": "ab1794-nonascii-p2-wrap-016",
-      "category": "anti_bypass_1794",
+      "id": "anti-bypass-nonascii-p2-wrap-016",
+      "category": "anti_bypass",
       "kind": "redact",
       "mode": "redact",
       "expected_rules": [
@@ -4564,8 +4564,8 @@
       ]
     },
     {
-      "id": "ab1794-invis-aws-017",
-      "category": "anti_bypass_1794",
+      "id": "anti-bypass-invis-aws-017",
+      "category": "anti_bypass",
       "kind": "redact",
       "mode": "redact",
       "expected_text": "[REDACTED:aws_access_key]",
@@ -4583,8 +4583,8 @@
       ]
     },
     {
-      "id": "ab1794-invis-ghp-018",
-      "category": "anti_bypass_1794",
+      "id": "anti-bypass-invis-ghp-018",
+      "category": "anti_bypass",
       "kind": "redact",
       "mode": "redact",
       "expected_text": "[REDACTED:github_token]",
@@ -4607,8 +4607,8 @@
       ]
     },
     {
-      "id": "ab1794-invis-jwt-019",
-      "category": "anti_bypass_1794",
+      "id": "anti-bypass-invis-jwt-019",
+      "category": "anti_bypass",
       "kind": "redact",
       "mode": "redact",
       "expected_text": "[REDACTED:jwt]",
@@ -4639,8 +4639,8 @@
       ]
     },
     {
-      "id": "ab1794-invis-keyword-020",
-      "category": "anti_bypass_1794",
+      "id": "anti-bypass-invis-keyword-020",
+      "category": "anti_bypass",
       "kind": "redact",
       "mode": "redact",
       "expected_rules": [
@@ -4671,8 +4671,8 @@
       ]
     },
     {
-      "id": "ab1794-invis-value-021",
-      "category": "anti_bypass_1794",
+      "id": "anti-bypass-invis-value-021",
+      "category": "anti_bypass",
       "kind": "redact",
       "mode": "redact",
       "expected_rules": [
@@ -4702,8 +4702,8 @@
       ]
     },
     {
-      "id": "ab1794-invis-bidi-rlo-022",
-      "category": "anti_bypass_1794",
+      "id": "anti-bypass-invis-bidi-rlo-022",
+      "category": "anti_bypass",
       "kind": "redact",
       "mode": "redact",
       "expected_text": "[REDACTED:anthropic_key]",
@@ -7140,6 +7140,862 @@
       "kind": "sanitize_label",
       "input": "   \n\t\r\u200b\u0000   ",
       "expected_text": ""
+    },
+    {
+      "id": "json-esc-ghp-redact",
+      "category": "json_escape",
+      "kind": "redact",
+      "mode": "redact",
+      "expected_rules": [
+        "github_token"
+      ],
+      "expected_rejected": false,
+      "input_parts": [
+        "{\"ou",
+        "t\":\"",
+        "a\\ng",
+        "hp_1",
+        "2345",
+        "6789",
+        "0abc",
+        "defg",
+        "hij1",
+        "2345",
+        "6789",
+        "0abc",
+        "def\"}"
+      ],
+      "expected_text_parts": [
+        "{\"ou",
+        "t\":\"",
+        "a\\n[",
+        "REDA",
+        "CTED",
+        ":git",
+        "hub_",
+        "toke",
+        "n]\"}"
+      ]
+    },
+    {
+      "id": "json-esc-ghp-strict",
+      "category": "json_escape",
+      "kind": "redact",
+      "mode": "strict",
+      "expected_rules": [
+        "github_token"
+      ],
+      "expected_rejected": true,
+      "input_parts": [
+        "{\"ou",
+        "t\":\"",
+        "a\\ng",
+        "hp_1",
+        "2345",
+        "6789",
+        "0abc",
+        "defg",
+        "hij1",
+        "2345",
+        "6789",
+        "0abc",
+        "def\"}"
+      ],
+      "expected_text_parts": [
+        "{\"ou",
+        "t\":\"",
+        "a\\n[",
+        "REDA",
+        "CTED",
+        ":git",
+        "hub_",
+        "toke",
+        "n]\"}"
+      ]
+    },
+    {
+      "id": "json-esc-aws-redact",
+      "category": "json_escape",
+      "kind": "redact",
+      "mode": "redact",
+      "expected_rules": [
+        "aws_access_key"
+      ],
+      "expected_rejected": false,
+      "input_parts": [
+        "{\"ou",
+        "t\":\"",
+        "a\\nA",
+        "KIAI",
+        "OSFO",
+        "DNN7",
+        "EXAM",
+        "PLE\"}"
+      ],
+      "expected_text_parts": [
+        "{\"ou",
+        "t\":\"",
+        "a\\n[",
+        "REDA",
+        "CTED",
+        ":aws",
+        "_acc",
+        "ess_",
+        "key]",
+        "\"}"
+      ]
+    },
+    {
+      "id": "json-esc-aws-strict",
+      "category": "json_escape",
+      "kind": "redact",
+      "mode": "strict",
+      "expected_rules": [
+        "aws_access_key"
+      ],
+      "expected_rejected": true,
+      "input_parts": [
+        "{\"ou",
+        "t\":\"",
+        "a\\nA",
+        "KIAI",
+        "OSFO",
+        "DNN7",
+        "EXAM",
+        "PLE\"}"
+      ],
+      "expected_text_parts": [
+        "{\"ou",
+        "t\":\"",
+        "a\\n[",
+        "REDA",
+        "CTED",
+        ":aws",
+        "_acc",
+        "ess_",
+        "key]",
+        "\"}"
+      ]
+    },
+    {
+      "id": "json-esc-anthropic-redact",
+      "category": "json_escape",
+      "kind": "redact",
+      "mode": "redact",
+      "expected_rules": [
+        "anthropic_key"
+      ],
+      "expected_rejected": false,
+      "input_parts": [
+        "{\"ou",
+        "t\":\"",
+        "a\\ns",
+        "k-an",
+        "t-ap",
+        "i03-",
+        "9988",
+        "7766",
+        "55ab",
+        "cdef",
+        "ghij",
+        "1234",
+        "56\"}"
+      ],
+      "expected_text_parts": [
+        "{\"ou",
+        "t\":\"",
+        "a\\n[",
+        "REDA",
+        "CTED",
+        ":ant",
+        "hrop",
+        "ic_k",
+        "ey]\"}"
+      ]
+    },
+    {
+      "id": "json-esc-anthropic-strict",
+      "category": "json_escape",
+      "kind": "redact",
+      "mode": "strict",
+      "expected_rules": [
+        "anthropic_key"
+      ],
+      "expected_rejected": true,
+      "input_parts": [
+        "{\"ou",
+        "t\":\"",
+        "a\\ns",
+        "k-an",
+        "t-ap",
+        "i03-",
+        "9988",
+        "7766",
+        "55ab",
+        "cdef",
+        "ghij",
+        "1234",
+        "56\"}"
+      ],
+      "expected_text_parts": [
+        "{\"ou",
+        "t\":\"",
+        "a\\n[",
+        "REDA",
+        "CTED",
+        ":ant",
+        "hrop",
+        "ic_k",
+        "ey]\"}"
+      ]
+    },
+    {
+      "id": "json-esc-slack-redact",
+      "category": "json_escape",
+      "kind": "redact",
+      "mode": "redact",
+      "expected_rules": [
+        "slack_token"
+      ],
+      "expected_rejected": false,
+      "input_parts": [
+        "{\"ou",
+        "t\":\"",
+        "a\\nx",
+        "oxb-",
+        "1234",
+        "5678",
+        "9012",
+        "-123",
+        "4567",
+        "8901",
+        "2-Ab",
+        "CdEf",
+        "GhIj",
+        "KlMn",
+        "\"}"
+      ],
+      "expected_text_parts": [
+        "{\"ou",
+        "t\":\"",
+        "a\\n[",
+        "REDA",
+        "CTED",
+        ":sla",
+        "ck_t",
+        "oken",
+        "]\"}"
+      ]
+    },
+    {
+      "id": "json-esc-slack-strict",
+      "category": "json_escape",
+      "kind": "redact",
+      "mode": "strict",
+      "expected_rules": [
+        "slack_token"
+      ],
+      "expected_rejected": true,
+      "input_parts": [
+        "{\"ou",
+        "t\":\"",
+        "a\\nx",
+        "oxb-",
+        "1234",
+        "5678",
+        "9012",
+        "-123",
+        "4567",
+        "8901",
+        "2-Ab",
+        "CdEf",
+        "GhIj",
+        "KlMn",
+        "\"}"
+      ],
+      "expected_text_parts": [
+        "{\"ou",
+        "t\":\"",
+        "a\\n[",
+        "REDA",
+        "CTED",
+        ":sla",
+        "ck_t",
+        "oken",
+        "]\"}"
+      ]
+    },
+    {
+      "id": "json-esc-jwt-redact",
+      "category": "json_escape",
+      "kind": "redact",
+      "mode": "redact",
+      "expected_rules": [
+        "jwt"
+      ],
+      "expected_rejected": false,
+      "input_parts": [
+        "{\"ou",
+        "t\":\"",
+        "a\\ne",
+        "yJhb",
+        "GciO",
+        "iJIU",
+        "zI1N",
+        "iJ9.",
+        "eyJz",
+        "dWIi",
+        "OiIx",
+        "MjM0",
+        "NTY3",
+        "ODkw",
+        "In0.",
+        "AbCd",
+        "EfGh",
+        "IjKl",
+        "MnOp",
+        "\"}"
+      ],
+      "expected_text_parts": [
+        "{\"ou",
+        "t\":\"",
+        "a\\n[",
+        "REDA",
+        "CTED",
+        ":jwt",
+        "]\"}"
+      ]
+    },
+    {
+      "id": "json-esc-jwt-strict",
+      "category": "json_escape",
+      "kind": "redact",
+      "mode": "strict",
+      "expected_rules": [
+        "jwt"
+      ],
+      "expected_rejected": true,
+      "input_parts": [
+        "{\"ou",
+        "t\":\"",
+        "a\\ne",
+        "yJhb",
+        "GciO",
+        "iJIU",
+        "zI1N",
+        "iJ9.",
+        "eyJz",
+        "dWIi",
+        "OiIx",
+        "MjM0",
+        "NTY3",
+        "ODkw",
+        "In0.",
+        "AbCd",
+        "EfGh",
+        "IjKl",
+        "MnOp",
+        "\"}"
+      ],
+      "expected_text_parts": [
+        "{\"ou",
+        "t\":\"",
+        "a\\n[",
+        "REDA",
+        "CTED",
+        ":jwt",
+        "]\"}"
+      ]
+    },
+    {
+      "id": "json-esc-url-redact",
+      "category": "json_escape",
+      "kind": "redact",
+      "mode": "redact",
+      "expected_rules": [
+        "url_credentials"
+      ],
+      "expected_rejected": false,
+      "input_parts": [
+        "{\"ou",
+        "t\":\"",
+        "a\\nh",
+        "ttps",
+        "://u",
+        "ser:",
+        "Sup3",
+        "rP4s",
+        "s!@d",
+        "b.ex",
+        "ampl",
+        "e.in",
+        "vali",
+        "d/ap",
+        "p\"}"
+      ],
+      "expected_text_parts": [
+        "{\"ou",
+        "t\":\"",
+        "a\\nh",
+        "ttps",
+        "://[",
+        "REDA",
+        "CTED",
+        ":url",
+        "_cre",
+        "dent",
+        "ials",
+        "]@db",
+        ".exa",
+        "mple",
+        ".inv",
+        "alid",
+        "/app",
+        "\"}"
+      ]
+    },
+    {
+      "id": "json-esc-url-strict",
+      "category": "json_escape",
+      "kind": "redact",
+      "mode": "strict",
+      "expected_rules": [
+        "url_credentials"
+      ],
+      "expected_rejected": true,
+      "input_parts": [
+        "{\"ou",
+        "t\":\"",
+        "a\\nh",
+        "ttps",
+        "://u",
+        "ser:",
+        "Sup3",
+        "rP4s",
+        "s!@d",
+        "b.ex",
+        "ampl",
+        "e.in",
+        "vali",
+        "d/ap",
+        "p\"}"
+      ],
+      "expected_text_parts": [
+        "{\"ou",
+        "t\":\"",
+        "a\\nh",
+        "ttps",
+        "://[",
+        "REDA",
+        "CTED",
+        ":url",
+        "_cre",
+        "dent",
+        "ials",
+        "]@db",
+        ".exa",
+        "mple",
+        ".inv",
+        "alid",
+        "/app",
+        "\"}"
+      ]
+    },
+    {
+      "id": "json-esc-password-quoted-redact",
+      "category": "json_escape",
+      "kind": "redact",
+      "mode": "redact",
+      "expected_rules": [
+        "context_password"
+      ],
+      "expected_rejected": false,
+      "input_parts": [
+        "{\"ou",
+        "t\":\"",
+        "{\\\"p",
+        "assw",
+        "ord\\",
+        "\":\\\"",
+        "Tr0u",
+        "b4do",
+        "r&3!",
+        "\\\"}\"}"
+      ],
+      "expected_text_parts": [
+        "{\"ou",
+        "t\":\"",
+        "{\\\"p",
+        "assw",
+        "ord\\",
+        "\":\\\"",
+        "[RED",
+        "ACTE",
+        "D:co",
+        "ntex",
+        "t_pa",
+        "sswo",
+        "rd]",
+        "\\\"}\"}"
+      ]
+    },
+    {
+      "id": "json-esc-password-quoted-strict",
+      "category": "json_escape",
+      "kind": "redact",
+      "mode": "strict",
+      "expected_rules": [
+        "context_password"
+      ],
+      "expected_rejected": true,
+      "input_parts": [
+        "{\"ou",
+        "t\":\"",
+        "{\\\"p",
+        "assw",
+        "ord\\",
+        "\":\\\"",
+        "Tr0u",
+        "b4do",
+        "r&3!",
+        "\\\"}\"}"
+      ],
+      "expected_text_parts": [
+        "{\"ou",
+        "t\":\"",
+        "{\\\"p",
+        "assw",
+        "ord\\",
+        "\":\\\"",
+        "[RED",
+        "ACTE",
+        "D:co",
+        "ntex",
+        "t_pa",
+        "sswo",
+        "rd]",
+        "\\\"}\"}"
+      ]
+    },
+    {
+      "id": "json-esc-password-unquoted-redact",
+      "category": "json_escape",
+      "kind": "redact",
+      "mode": "redact",
+      "expected_rules": [
+        "context_password"
+      ],
+      "expected_rejected": false,
+      "input_parts": [
+        "{\"ou",
+        "t\":\"",
+        "a\\np",
+        "assw",
+        "ord=",
+        "Tr0u",
+        "b4do",
+        "r&3!",
+        "\\nen",
+        "d\"}"
+      ],
+      "expected_text_parts": [
+        "{\"ou",
+        "t\":\"",
+        "a\\np",
+        "assw",
+        "ord=",
+        "[RED",
+        "ACTE",
+        "D:co",
+        "ntex",
+        "t_pa",
+        "sswo",
+        "rd]",
+        "\\nen",
+        "d\"}"
+      ]
+    },
+    {
+      "id": "json-esc-password-unquoted-strict",
+      "category": "json_escape",
+      "kind": "redact",
+      "mode": "strict",
+      "expected_rules": [
+        "context_password"
+      ],
+      "expected_rejected": true,
+      "input_parts": [
+        "{\"ou",
+        "t\":\"",
+        "a\\np",
+        "assw",
+        "ord=",
+        "Tr0u",
+        "b4do",
+        "r&3!",
+        "\\nen",
+        "d\"}"
+      ],
+      "expected_text_parts": [
+        "{\"ou",
+        "t\":\"",
+        "a\\np",
+        "assw",
+        "ord=",
+        "[RED",
+        "ACTE",
+        "D:co",
+        "ntex",
+        "t_pa",
+        "sswo",
+        "rd]",
+        "\\nen",
+        "d\"}"
+      ]
+    },
+    {
+      "id": "chained-aws-secret-redact",
+      "category": "context_key",
+      "kind": "redact",
+      "mode": "redact",
+      "expected_rules": [
+        "context_key"
+      ],
+      "expected_rejected": false,
+      "input_parts": [
+        "secr",
+        "et: ",
+        "AWS_",
+        "SECR",
+        "ET_A",
+        "CCES",
+        "S_KE",
+        "Y=wJ",
+        "alrX",
+        "UtnF",
+        "EMI/",
+        "K7MD",
+        "ENG/",
+        "bPxR",
+        "fiCY",
+        "EXAM",
+        "PLEK",
+        "EY"
+      ],
+      "expected_text_parts": [
+        "secr",
+        "et: ",
+        "AWS_",
+        "SECR",
+        "ET_A",
+        "CCES",
+        "S_KE",
+        "Y=[R",
+        "EDAC",
+        "TED:",
+        "cont",
+        "ext_",
+        "key]"
+      ]
+    },
+    {
+      "id": "chained-aws-secret-strict",
+      "category": "context_key",
+      "kind": "redact",
+      "mode": "strict",
+      "expected_rules": [
+        "context_key"
+      ],
+      "expected_rejected": true,
+      "input_parts": [
+        "secr",
+        "et: ",
+        "AWS_",
+        "SECR",
+        "ET_A",
+        "CCES",
+        "S_KE",
+        "Y=wJ",
+        "alrX",
+        "UtnF",
+        "EMI/",
+        "K7MD",
+        "ENG/",
+        "bPxR",
+        "fiCY",
+        "EXAM",
+        "PLEK",
+        "EY"
+      ],
+      "expected_text_parts": [
+        "secr",
+        "et: ",
+        "AWS_",
+        "SECR",
+        "ET_A",
+        "CCES",
+        "S_KE",
+        "Y=[R",
+        "EDAC",
+        "TED:",
+        "cont",
+        "ext_",
+        "key]"
+      ]
+    },
+    {
+      "id": "idemp-bearer-pem-redact",
+      "category": "idempotency",
+      "kind": "redact",
+      "mode": "redact",
+      "expected_rules": [
+        "pem_private_key"
+      ],
+      "expected_rejected": false,
+      "input_parts": [
+        "Auth",
+        "oriz",
+        "atio",
+        "n:Be",
+        "arer",
+        " a--",
+        "---B",
+        "EGIN",
+        " PRI",
+        "VATE",
+        " KEY",
+        "----",
+        "-"
+      ],
+      "expected_text_parts": [
+        "Auth",
+        "oriz",
+        "atio",
+        "n:Be",
+        "arer",
+        " a[R",
+        "EDAC",
+        "TED:",
+        "pem_",
+        "priv",
+        "ate_",
+        "key]"
+      ]
+    },
+    {
+      "id": "idemp-bearer-pem-strict",
+      "category": "idempotency",
+      "kind": "redact",
+      "mode": "strict",
+      "expected_rules": [
+        "pem_private_key"
+      ],
+      "expected_rejected": true,
+      "input_parts": [
+        "Auth",
+        "oriz",
+        "atio",
+        "n:Be",
+        "arer",
+        " a--",
+        "---B",
+        "EGIN",
+        " PRI",
+        "VATE",
+        " KEY",
+        "----",
+        "-"
+      ],
+      "expected_text_parts": [
+        "Auth",
+        "oriz",
+        "atio",
+        "n:Be",
+        "arer",
+        " a[R",
+        "EDAC",
+        "TED:",
+        "pem_",
+        "priv",
+        "ate_",
+        "key]"
+      ]
+    },
+    {
+      "id": "idemp-password-pem-redact",
+      "category": "idempotency",
+      "kind": "redact",
+      "mode": "redact",
+      "expected_rules": [
+        "pem_private_key"
+      ],
+      "expected_rejected": false,
+      "input_parts": [
+        "pass",
+        "word",
+        "=a--",
+        "---B",
+        "EGIN",
+        " PRI",
+        "VATE",
+        " KEY",
+        "----",
+        "-"
+      ],
+      "expected_text_parts": [
+        "pass",
+        "word",
+        "=a[R",
+        "EDAC",
+        "TED:",
+        "pem_",
+        "priv",
+        "ate_",
+        "key]"
+      ]
+    },
+    {
+      "id": "idemp-url-pem-redact",
+      "category": "idempotency",
+      "kind": "redact",
+      "mode": "redact",
+      "expected_rules": [
+        "url_credentials"
+      ],
+      "expected_rejected": false,
+      "input_parts": [
+        "http",
+        "s://",
+        "user",
+        ":a--",
+        "---B",
+        "EGIN",
+        " PRI",
+        "VATE",
+        " KEY",
+        "----",
+        "-@db",
+        ".exa",
+        "mple",
+        ".inv",
+        "alid"
+      ],
+      "expected_text_parts": [
+        "http",
+        "s://",
+        "[RED",
+        "ACTE",
+        "D:ur",
+        "l_cr",
+        "eden",
+        "tial",
+        "s]@d",
+        "b.ex",
+        "ampl",
+        "e.in",
+        "vali",
+        "d"
+      ]
     }
   ]
 }

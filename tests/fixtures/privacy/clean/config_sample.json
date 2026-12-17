@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "service": "ledger-indexer",
+  "limits": {
+    "max_bytes": 65536,
+    "timeout_ms": 5000
+  },
+  "labels": [
+    "primary_key",
+    "public_key",
+    "caf\u00e9",
+    "status-ok"
+  ],
+  "nested": {
+    "order": ["first", "second", "third"],
+    "enabled": true,
+    "note": null
+  }
+}

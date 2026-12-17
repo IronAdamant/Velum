@@ -1,4 +1,4 @@
-//! Privacy DFA, prompt-injection fencing, 230+ parity vector suite, and ReDoS stress tests.
+//! Privacy scanner, prompt-injection fencing, test vector suite, and stress smoke tests.
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -25,6 +25,13 @@ fn load_vectors() -> Vec<JsonValue> {
         .get("vectors")
         .and_then(JsonValue::as_array)
         .expect("vectors must be a JSON array");
+    if let Some(declared) = root.get("count").and_then(JsonValue::as_i64) {
+        assert_eq!(
+            declared as usize,
+            arr.len(),
+            "privacy-vectors.json count field does not match vectors.len()"
+        );
+    }
     arr.to_vec()
 }
 
@@ -55,11 +62,11 @@ fn parse_mode(s: &str) -> PrivacyMode {
 }
 
 #[test]
-fn privacy_parity_vectors_all_pass() {
+fn privacy_vectors_all_pass() {
     let vectors = load_vectors();
     assert!(
         vectors.len() >= 200,
-        "expected at least 200 parity vectors, found {}",
+        "expected at least 200 privacy vectors, found {}",
         vectors.len()
     );
 
@@ -330,8 +337,10 @@ fn privacy_parity_vectors_all_pass() {
 
 #[test]
 fn redos_linear_time_100kib_stress_suite() {
+    // Exact linear-time complexity is enforced by the work-counted unit test inside
+    // `velum_core::privacy`; this integration test provides a generous wall-clock smoke check.
     let target_bytes = 100 * 1024;
-    let budget = Duration::from_millis(50);
+    let budget = Duration::from_secs(2);
 
     let repeat_to = |chunk: &str| -> String {
         let count = (target_bytes / chunk.len()) + 1;
