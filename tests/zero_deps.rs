@@ -117,7 +117,8 @@ fn crate_forbids_unsafe_and_velum_core_is_self_contained() {
         }
     }
     assert_eq!(
-        core_count, 12,
-        "expected 12 .rs files in src/velum_core (mod.rs + 11 modules)"
+        core_count,
+        velum::embed::COMPILED_CORE_FILES.len(),
+        "src/velum_core/*.rs count must match COMPILED_CORE_FILES"
     );
 }

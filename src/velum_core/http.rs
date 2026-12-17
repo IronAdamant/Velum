@@ -9,7 +9,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use super::crypto::{ct_eq, random_hex, sha256_hex};
+use super::crypto::{ct_eq, id_hex, sha256_hex};
 pub use super::http_parse::{check_host_header, parse_http_request, HttpRequest};
 use super::json::JsonValue;
 
@@ -204,9 +204,11 @@ impl Default for ServerConfig {
     }
 }
 
-/// Generates a 16-byte (32 lowercase hex char) cryptographic CSP nonce.
+/// Generates a 16-byte (32 lowercase hex char) per-response CSP nonce backed by
+/// [`super::crypto::id_hex`] (unique per response; not an OS cryptographic secret on
+/// platforms without `/dev/urandom`).
 pub fn generate_csp_nonce() -> String {
-    random_hex(16)
+    id_hex(16)
 }
 
 fn sanitize_header_field(s: &str) -> String {

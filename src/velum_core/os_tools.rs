@@ -203,6 +203,33 @@ impl PipeCapture {
     }
 }
 
+fn run_kill_helper_bounded(mut cmd: Command, max_wait: Duration) {
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    if let Ok(mut helper) = cmd.spawn() {
+        let stop_at = Instant::now() + max_wait;
+        loop {
+            match helper.try_wait() {
+                Ok(Some(_)) => break,
+                Ok(None) => {
+                    if Instant::now() >= stop_at {
+                        let _ = helper.kill();
+                        let _ = helper.wait();
+                        break;
+                    }
+                    thread::sleep(Duration::from_millis(5));
+                }
+                Err(_) => {
+                    let _ = helper.kill();
+                    let _ = helper.wait();
+                    break;
+                }
+            }
+        }
+    }
+}
+
 fn kill_process_tree(child: &mut Child) {
     let pid = child.id();
     #[cfg(windows)]
@@ -211,22 +238,16 @@ fn kill_process_tree(child: &mut Child) {
             .map(|r| PathBuf::from(r).join("System32").join("taskkill.exe"))
             .filter(|p| p.is_file())
             .unwrap_or_else(|| PathBuf::from("taskkill"));
-        let _ = Command::new(taskkill)
-            .args(["/F", "/T", "/PID", &pid.to_string()])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
+        let mut cmd = Command::new(taskkill);
+        cmd.args(["/F", "/T", "/PID", &pid.to_string()]);
+        run_kill_helper_bounded(cmd, Duration::from_millis(300));
     }
     #[cfg(unix)]
     {
         let pgid_arg = format!("-{pid}");
-        let _ = Command::new("kill")
-            .args(["-KILL", &pgid_arg])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
+        let mut cmd = Command::new("kill");
+        cmd.args(["-KILL", &pgid_arg]);
+        run_kill_helper_bounded(cmd, Duration::from_millis(300));
     }
     let _ = child.kill();
     let _ = child.wait();
@@ -405,9 +426,12 @@ mod tests {
         #[cfg(windows)]
         let res = run_with_deadline(
             "cmd",
-            &["/C", "ping -n 9 127.0.0.1"],
+            &[
+                "/C",
+                "powershell -NoProfile -NonInteractive -Command \"Start-Sleep -Seconds 5\"",
+            ],
             None,
-            Duration::from_millis(300),
+            Duration::from_millis(250),
             4096,
             &[],
         )
@@ -415,7 +439,7 @@ mod tests {
         #[cfg(unix)]
         let res = run_with_deadline(
             "sh",
-            &["-c", "sleep 10 & sleep 10"],
+            &["-c", "sleep 5 & sleep 5"],
             None,
             Duration::from_millis(200),
             4096,
@@ -427,7 +451,7 @@ mod tests {
         assert!(res.timed_out, "expected timeout");
         assert_eq!(res.exit_code, -1);
         assert!(
-            elapsed < Duration::from_secs(3),
+            elapsed < Duration::from_secs(2),
             "deadline must kill process tree and return promptly, took {elapsed:?}"
         );
     }

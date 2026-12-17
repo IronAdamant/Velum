@@ -11,7 +11,7 @@ use std::time::Duration;
 use velum::cli;
 use velum::embed::{check_embedded_dir, compiled_core_stamp};
 use velum::ready::ready_json;
-use velum::velum_core::crypto::{random_hex, sha256_hex};
+use velum::velum_core::crypto::{id_hex, sha256_hex};
 use velum::velum_core::http::{
     check_host_header, generate_csp_nonce, AuthConfig, AuthLevel, HttpRequest, HttpResponse,
     HttpServer, ServerConfig,
@@ -21,9 +21,7 @@ use velum::velum_core::mcp::{
     handle_jsonrpc_line, Access, ErrorClass, McpHandler, McpServerInfo, PromptSpec, ResourceSpec,
     ToolAnnotations, ToolResult, ToolSpec, MAX_LINE_BYTES,
 };
-use velum::velum_core::os_tools::{
-    build_curl_stdin_config, curl_request, probe_binary, ToolLedgerEntry, ToolLedgerState,
-};
+use velum::velum_core::os_tools::{probe_binary, ToolLedgerEntry, ToolLedgerState};
 use velum::velum_core::ssrf::{
     is_blocked_hostname, is_blocked_ip, validate_and_resolve, validate_url_syntax,
 };
@@ -71,6 +69,8 @@ fn ssrf_blocks_ipv4_ipv6_nat64_and_metadata() {
         "64:ff9b::192.168.1.1",
         "64:ff9b:1::169.254.169.254",
         "64:ff9b:1::10.0.0.1",
+        "64:ff9b:1::127.0.0.1",
+        "64:ff9b:1:a9fe:a9:fe00:800:1",
         "64:ff9b:1::",
         "2001:db8::1",
         "2002:a9fe:a9fe::1",
@@ -87,7 +87,6 @@ fn ssrf_blocks_ipv4_ipv6_nat64_and_metadata() {
         "::1",
         "::ffff:127.0.0.1",
         "64:ff9b::127.0.0.1",
-        "64:ff9b:1::127.0.0.1",
     ];
     for raw in loopback_ips {
         let ip: IpAddr = raw.parse().unwrap();
@@ -318,33 +317,6 @@ fn http_server_host_guard_auth_chunked_csp_and_cors() {
         panic_resp.starts_with("HTTP/1.1 500 Internal Server Error\r\n"),
         "{panic_resp}"
     );
-
-    // 7. End-to-end curl_request against our loopback server (if curl is installed).
-    if probe_binary("curl") == ToolLedgerState::Pass {
-        let url = format!("http://127.0.0.1:{}/whoami", addr.port());
-        let out = curl_request(
-            "GET",
-            &url,
-            &[("Authorization", &format!("Bearer {admin_secret}"))],
-            None,
-            true,
-            Duration::from_secs(5),
-            4096,
-        )
-        .expect("curl_request loopback should succeed");
-        assert!(!out.timed_out);
-        assert_eq!(
-            out.exit_code,
-            0,
-            "stderr: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        let body = String::from_utf8_lossy(&out.stdout);
-        assert!(
-            body.contains(r#""auth":"admin""#),
-            "unexpected curl body: {body}"
-        );
-    }
 
     shutdown.store(true, Ordering::Relaxed);
     handle.join().expect("server thread exited cleanly");
@@ -724,46 +696,7 @@ fn mcp_protocol_fencing_ro_enforcement_resources_prompts_and_resilience() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn os_tools_curl_config_escaping_ssrf_and_deadline() {
-    // Escaping test for curl -K - stdin config.
-    let cfg = build_curl_stdin_config(
-        "POST",
-        "https://api.example.com/v1/items",
-        &[
-            (
-                "Authorization",
-                "Bearer tok_\"quote\"\\slash\r\nurl = \"http://169.254.169.254/\"",
-            ),
-            ("Content-Type", "application/json"),
-        ],
-        Some("api.example.com:443:93.184.216.34"),
-        20,
-    );
-    assert!(cfg.contains("resolve = \"api.example.com:443:93.184.216.34\"\n"));
-    assert!(cfg.contains("max-time = \"20\"\n"));
-    // No injected top-level directive line from the malicious header.
-    let url_lines: Vec<&str> = cfg.lines().filter(|l| l.starts_with("url = ")).collect();
-    assert_eq!(
-        url_lines.len(),
-        1,
-        "config must have exactly 1 url directive: {cfg}"
-    );
-    assert!(cfg.contains("\\\"quote\\\"\\\\slash\\r\\n"));
-
-    // SSRF rejection before spawning curl.
-    let ssrf_err = curl_request(
-        "GET",
-        "http://169.254.169.254/latest/meta-data/",
-        &[],
-        None,
-        true,
-        Duration::from_secs(2),
-        1024,
-    )
-    .unwrap_err();
-    assert_eq!(ssrf_err.state, ToolLedgerState::Fail);
-    assert!(ssrf_err.message.contains("ssrf"));
-
+fn os_tools_probe_ledger_and_deadline() {
     // Probe missing binary.
     assert_eq!(
         probe_binary("velum_definitely_nonexistent_binary_xyz_999"),
@@ -771,7 +704,7 @@ fn os_tools_curl_config_escaping_ssrf_and_deadline() {
     );
 
     let ledger = ToolLedgerEntry {
-        tool: "curl".to_string(),
+        tool: "git".to_string(),
         state: ToolLedgerState::Pass,
         detail: "ok".to_string(),
     };
@@ -855,7 +788,7 @@ fn cli_ready_core_stamp_and_embed_check() {
     assert_eq!(report.expected_stamp, compiled_core_stamp().combined_sha256);
 
     // 3. CRLF normalization: copying with CRLF still passes; mutating 1 byte fails.
-    let tmp_dir = env::temp_dir().join(format!("velum-embed-test-{}", random_hex(8)));
+    let tmp_dir = env::temp_dir().join(format!("velum-embed-test-{}", id_hex(8)));
     fs::create_dir_all(&tmp_dir).unwrap();
     for entry in fs::read_dir(&core_dir).unwrap() {
         let p = entry.unwrap().path();

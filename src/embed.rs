@@ -17,20 +17,40 @@ use crate::velum_core::json::JsonValue;
 pub const CORE_LEDGER_TEXT: &str = include_str!("../conformance/core-stamps.txt");
 
 /// Compiled-in snapshot of the released `src/velum_core/*.rs` files.
+#[rustfmt::skip]
 pub const COMPILED_CORE_FILES: &[(&str, &[u8])] = &[
     ("crypto.rs", include_bytes!("velum_core/crypto.rs")),
     ("deflate.rs", include_bytes!("velum_core/deflate.rs")),
+    ("deflate_ooxml.rs", include_bytes!("velum_core/deflate_ooxml.rs")),
+    ("deflate_pdf.rs", include_bytes!("velum_core/deflate_pdf.rs")),
+    ("deflate_zip.rs", include_bytes!("velum_core/deflate_zip.rs")),
     ("fence.rs", include_bytes!("velum_core/fence.rs")),
     ("http.rs", include_bytes!("velum_core/http.rs")),
+    ("http_parse.rs", include_bytes!("velum_core/http_parse.rs")),
     ("json.rs", include_bytes!("velum_core/json.rs")),
+    ("json_parse.rs", include_bytes!("velum_core/json_parse.rs")),
     ("mcp.rs", include_bytes!("velum_core/mcp.rs")),
+    ("mcp_dispatch.rs", include_bytes!("velum_core/mcp_dispatch.rs")),
     ("mod.rs", include_bytes!("velum_core/mod.rs")),
     ("os_tools.rs", include_bytes!("velum_core/os_tools.rs")),
     ("privacy.rs", include_bytes!("velum_core/privacy.rs")),
+    ("privacy_context.rs", include_bytes!("velum_core/privacy_context.rs")),
+    ("privacy_context_eval.rs", include_bytes!("velum_core/privacy_context_eval.rs")),
+    ("privacy_pem.rs", include_bytes!("velum_core/privacy_pem.rs")),
+    ("privacy_placeholders.rs", include_bytes!("velum_core/privacy_placeholders.rs")),
+    ("privacy_tokens.rs", include_bytes!("velum_core/privacy_tokens.rs")),
+    ("privacy_tokens_helpers.rs", include_bytes!("velum_core/privacy_tokens_helpers.rs")),
+    ("privacy_tokens_more.rs", include_bytes!("velum_core/privacy_tokens_more.rs")),
+    ("privacy_tokens_prefixes.rs", include_bytes!("velum_core/privacy_tokens_prefixes.rs")),
+    ("privacy_tokens_urls.rs", include_bytes!("velum_core/privacy_tokens_urls.rs")),
     ("ssrf.rs", include_bytes!("velum_core/ssrf.rs")),
     ("stamp.rs", include_bytes!("velum_core/stamp.rs")),
     ("toml.rs", include_bytes!("velum_core/toml.rs")),
+    ("toml_parse.rs", include_bytes!("velum_core/toml_parse.rs")),
+    ("toml_scalar.rs", include_bytes!("velum_core/toml_scalar.rs")),
     ("unicode.rs", include_bytes!("velum_core/unicode.rs")),
+    ("unicode_nfkc.rs", include_bytes!("velum_core/unicode_nfkc.rs")),
+    ("unicode_tables.rs", include_bytes!("velum_core/unicode_tables.rs")),
 ];
 
 /// Deterministic stamp computed over a sorted set of `*.rs` files.

@@ -2,7 +2,7 @@
 
 A pure-`std` Rust crate that forbids external crates can embed either the entire `src/velum_core/` directory (as Mnema, Atlas, and Praxis do) or only the modules it needs (for example `crypto.rs` + `stamp.rs`, or those plus `fence.rs` + `unicode*.rs`).
 
-Every file inside `src/velum_core/` imports strictly `std` and sibling `super::*` modules — zero `crate::` paths and zero third-party crates. Do not edit any copied core file (not even comments or formatting); upgrade by re-copying from a newer Velum release and updating your pinned hashes.
+Every file inside `src/velum_core/` imports strictly `std` and sibling `super::*` modules -- zero `crate::` paths and zero third-party crates. Do not edit any copied core file (not even comments or formatting); upgrade by re-copying from a newer Velum release and updating your pinned hashes.
 
 ## 1. Full Copy vs Subset Copy
 
@@ -12,7 +12,7 @@ Copy every `*.rs` file from `src/velum_core/` (including `mod.rs`) unchanged int
 
 ### Subset copy
 
-Copy only the modules you use — plus every sibling module they import via `super::` — into `src/velum/` in your crate, and write a minimal `src/velum/mod.rs` containing ONLY attributes (optional) and `pub mod <name>;` lines for the copied files.
+Copy only the modules you use -- plus every sibling module they import via `super::` -- into `src/velum/` in your crate, and write a minimal `src/velum/mod.rs` containing ONLY attributes (optional) and `pub mod <name>;` lines for the copied files.
 
 Common subsets:
 

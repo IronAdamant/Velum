@@ -1609,9 +1609,11 @@ fn adversarial_ssrf_http_mcp_and_curl_torture() {
     let addr = server.local_addr().unwrap();
     let shutdown = Arc::new(AtomicBool::new(false));
     let shutdown_srv = Arc::clone(&shutdown);
-    let handler = Arc::new(move |_req: &HttpRequest, _auth: AuthLevel| -> HttpResponse {
-        HttpResponse::text(200, "ok")
-    });
+    let handler = Arc::new(
+        move |_req: &HttpRequest, _auth: AuthLevel| -> HttpResponse {
+            HttpResponse::text(200, "ok")
+        },
+    );
     let srv_handle = thread::spawn(move || {
         server.serve(shutdown_srv, handler).unwrap();
     });
