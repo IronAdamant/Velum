@@ -1,0 +1,10 @@
+[package]
+name = "fixture-sample-crate"
+version = "0.1.0"
+edition = "2021"
+description = "Clean fixture manifest for privacy and TOML tests"
+
+[dependencies]
+
+[features]
+default = []
