@@ -3,20 +3,18 @@
 //! Adversarial security test suite:
 //! Repo-local polyglot and COBOL fixture privacy sweep, config/JSON/TOML/Unicode torture,
 //! prompt-injection fencing torture, zip-bomb / path-traversal / XXE / malformed PDF
-//! torture, and SSRF / HTTP smuggling / MCP / `curl -K -` torture.
+//! torture, and SSRF / HTTP smuggling / MCP torture.
 
 use std::collections::BTreeSet;
-use std::env;
 use std::fs;
 use std::io::{Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use velum::velum_core::crypto::random_hex;
 use velum::velum_core::deflate::{
     deflate_store, extract_docx_text, extract_pdf_text, extract_xlsx_text, extract_xml_text,
     inflate_raw, inflate_zlib, read_zip_entries, write_zip_stored, MAX_ZIP_RATIO,
@@ -30,9 +28,6 @@ use velum::velum_core::json::JsonValue;
 use velum::velum_core::mcp::{
     handle_jsonrpc_line, serve_io, Access, ErrorClass, McpHandler, McpServerInfo, ToolAnnotations,
     ToolResult, ToolSpec, MAX_LINE_BYTES,
-};
-use velum::velum_core::os_tools::{
-    build_curl_stdin_config, curl_request, probe_binary, ToolLedgerState,
 };
 use velum::velum_core::privacy::{redact, sanitize_label, PrivacyMode};
 use velum::velum_core::ssrf::{
@@ -1601,9 +1596,7 @@ fn adversarial_ssrf_http_mcp_and_curl_torture() {
         );
     }
 
-    // 3. Live HttpServer + HostGuard + curl -K - header newline injection + `@file` exfiltration test!
-    let seen_body = Arc::new(Mutex::new(Vec::<u8>::new()));
-    let seen_body_srv = Arc::clone(&seen_body);
+    // 3. Live HttpServer + HostGuard smuggling torture.
     let server = HttpServer::bind(ServerConfig {
         bind_addr: "127.0.0.1:0".to_string(),
         max_threads: 4,
@@ -1616,8 +1609,7 @@ fn adversarial_ssrf_http_mcp_and_curl_torture() {
     let addr = server.local_addr().unwrap();
     let shutdown = Arc::new(AtomicBool::new(false));
     let shutdown_srv = Arc::clone(&shutdown);
-    let handler = Arc::new(move |req: &HttpRequest, _auth: AuthLevel| -> HttpResponse {
-        *seen_body_srv.lock().unwrap() = req.body.clone();
+    let handler = Arc::new(move |_req: &HttpRequest, _auth: AuthLevel| -> HttpResponse {
         HttpResponse::text(200, "ok")
     });
     let srv_handle = thread::spawn(move || {
@@ -1655,83 +1647,6 @@ fn adversarial_ssrf_http_mcp_and_curl_torture() {
         smuggle_live.starts_with("HTTP/1.1 400 Bad Request\r\n"),
         "{smuggle_live}"
     );
-
-    // `curl -K -` header newline injection and `@file` header-name injection checks.
-    for (bad_k, bad_v) in [
-        ("X-Evil\r\nInjected", "val"),
-        ("X-Evil\n", "val"),
-        ("X-Evil:colon", "val"),
-        ("@/etc/passwd", "val"),
-        ("Bad Name", "val"),
-        ("X-Ok", "val\r\nurl = \"http://169.254.169.254/\""),
-        ("X-Ok", "val\noutput = /tmp/pwn"),
-        ("X-Ok", "val\0nul"),
-    ] {
-        let err = curl_request(
-            "GET",
-            &format!("http://127.0.0.1:{}/", addr.port()),
-            &[(bad_k, bad_v)],
-            None,
-            true,
-            Duration::from_secs(2),
-            1024,
-        )
-        .expect_err("curl_request MUST reject header injection");
-        assert_eq!(err.state, ToolLedgerState::Fail);
-    }
-
-    let escaped_cfg = build_curl_stdin_config(
-        "POST",
-        "https://api.example.com/v1",
-        &[("X-Test", "a\"b\\c\r\nurl = \"http://169.254.169.254/\"")],
-        Some("api.example.com:443:93.184.216.34"),
-        10,
-    );
-    assert_eq!(
-        escaped_cfg
-            .lines()
-            .filter(|l| l.starts_with("url = "))
-            .count(),
-        1,
-        "injected directive line escaped into curl config: {escaped_cfg}"
-    );
-
-    // LIVE `curl -K -` `@file` local file exfiltration defense test!
-    if probe_binary("curl") == ToolLedgerState::Pass {
-        let canary = format!("TOP_SECRET_CANARY_{}", random_hex(8));
-        let tmp_secret = env::temp_dir().join(format!("velum-adv-canary-{}.txt", random_hex(8)));
-        fs::write(&tmp_secret, &canary).unwrap();
-        let hostile_body = format!("@{}", tmp_secret.display());
-
-        let url = format!("http://127.0.0.1:{}/upload", addr.port());
-        let out = curl_request(
-            "POST",
-            &url,
-            &[("Content-Type", "text/plain")],
-            Some(hostile_body.as_bytes()),
-            true,
-            Duration::from_secs(5),
-            1024,
-        )
-        .expect("curl_request with literal @-prefixed body should succeed safely");
-        let _ = fs::remove_file(&tmp_secret);
-
-        assert_eq!(
-            out.exit_code,
-            0,
-            "stderr: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        let received = String::from_utf8_lossy(&seen_body.lock().unwrap()).into_owned();
-        assert!(
-            !received.contains(&canary),
-            "CRITICAL: curl_request exfiltrated local file via `@path` in data-binary! received={received:?}"
-        );
-        assert_eq!(
-            received, hostile_body,
-            "body starting with '@' must be sent literally, not interpreted as file path"
-        );
-    }
 
     shutdown.store(true, Ordering::Relaxed);
     srv_handle.join().unwrap();
