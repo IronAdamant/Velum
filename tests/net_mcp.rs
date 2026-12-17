@@ -350,6 +350,77 @@ fn http_server_host_guard_auth_chunked_csp_and_cors() {
     handle.join().expect("server thread exited cleanly");
 }
 
+#[test]
+fn http_server_rejects_non_ascii_authorization_with_4xx() {
+    let cfg = ServerConfig {
+        bind_addr: "127.0.0.1:0".to_string(),
+        max_threads: 2,
+        max_body_bytes: 64,
+        host_guard: true,
+        cors_origins: Vec::new(),
+        auth: AuthConfig {
+            admin_token_sha256: Some(sha256_hex(b"secret-admin-token")),
+            readonly_token_sha256: None,
+        },
+    };
+    let server = HttpServer::bind(cfg).expect("bind loopback server");
+    let addr = server.local_addr().unwrap();
+    let shutdown = Arc::new(AtomicBool::new(false));
+    let shutdown_clone = Arc::clone(&shutdown);
+    let handler = Arc::new(|_req: &HttpRequest, auth: AuthLevel| -> HttpResponse {
+        let role = match auth {
+            AuthLevel::Public => "public",
+            AuthLevel::ReadOnly => "readonly",
+            AuthLevel::Admin => "admin",
+        };
+        HttpResponse::text(200, role)
+    });
+    let handle = thread::spawn(move || {
+        server.serve(shutdown_clone, handler).unwrap();
+    });
+
+    let bad_auth = format!(
+        "GET /whoami HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer\u{00e9}x\r\n\r\n",
+        addr.port()
+    );
+    let resp = send_raw_http(addr, bad_auth.as_bytes());
+    assert!(
+        resp.starts_with("HTTP/1.1 4"),
+        "expected 4xx response for non-ASCII Authorization header, got: {resp:?}"
+    );
+
+    let bad_custom = format!(
+        "GET /whoami HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nX-Note: caf\u{00e9}\r\n\r\n",
+        addr.port()
+    );
+    let resp_custom = send_raw_http(addr, bad_custom.as_bytes());
+    assert!(
+        resp_custom.starts_with("HTTP/1.1 4"),
+        "expected 4xx response for non-ASCII header value, got: {resp_custom:?}"
+    );
+
+    let short_auth = format!(
+        "GET /whoami HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer\r\n\r\n",
+        addr.port()
+    );
+    let resp_short = send_raw_http(addr, short_auth.as_bytes());
+    assert!(
+        resp_short.starts_with("HTTP/1.1 200 OK\r\n") && resp_short.ends_with("\r\n\r\npublic"),
+        "short Bearer header should resolve as public without panicking: {resp_short:?}"
+    );
+
+    // Server remains healthy and serves valid requests after rejecting the bad header.
+    let ok_req = format!(
+        "GET /whoami HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n\r\n",
+        addr.port()
+    );
+    let ok_resp = send_raw_http(addr, ok_req.as_bytes());
+    assert!(ok_resp.starts_with("HTTP/1.1 200 OK\r\n"), "{ok_resp:?}");
+
+    shutdown.store(true, Ordering::Relaxed);
+    handle.join().expect("server thread exited cleanly");
+}
+
 // ---------------------------------------------------------------------------
 // 3. MCP JSON-RPC 2.0 tests
 // ---------------------------------------------------------------------------
@@ -627,6 +698,25 @@ fn mcp_protocol_fencing_ro_enforcement_resources_prompts_and_resilience() {
     )
     .unwrap();
     assert!(panic_resp.contains("-32603"));
+
+    // Non-ASCII and short JSON-RPC frames never panic.
+    assert!(handle_jsonrpc_line(&handler, Access::ReadOnly, "").is_none());
+    let non_ascii_bad = handle_jsonrpc_line(&handler, Access::ReadOnly, "\u{00e9}").unwrap();
+    assert!(non_ascii_bad.contains("-32700"));
+    let non_ascii_ping = handle_jsonrpc_line(
+        &handler,
+        Access::ReadOnly,
+        "{\"jsonrpc\":\"2.0\",\"id\":\"caf\u{00e9}\",\"method\":\"ping\"}",
+    )
+    .unwrap();
+    assert!(non_ascii_ping.contains("caf\u{00e9}"));
+    let non_ascii_tool = handle_jsonrpc_line(
+        &handler,
+        Access::ReadOnly,
+        "{\"jsonrpc\":\"2.0\",\"id\":11,\"method\":\"tools/call\",\"params\":{\"name\":\"caf\u{00e9}\"}}",
+    )
+    .unwrap();
+    assert!(non_ascii_tool.contains("-32004"));
 }
 
 // ---------------------------------------------------------------------------
