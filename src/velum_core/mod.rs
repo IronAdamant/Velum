@@ -6,10 +6,16 @@
 
 pub mod crypto;
 pub mod deflate;
+pub mod deflate_ooxml;
+pub mod deflate_pdf;
+pub mod deflate_zip;
 pub mod fence;
 pub mod http;
+pub mod http_parse;
 pub mod json;
+pub mod json_parse;
 pub mod mcp;
+pub mod mcp_dispatch;
 pub mod os_tools;
 pub mod privacy;
 pub mod privacy_context;
@@ -24,6 +30,8 @@ pub mod privacy_tokens_urls;
 pub mod ssrf;
 pub mod stamp;
 pub mod toml;
+pub mod toml_parse;
+pub mod toml_scalar;
 pub mod unicode;
 pub mod unicode_nfkc;
 pub mod unicode_tables;
