@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 (2026-12-18)
 
 ### Core Hashing, Stamping & Embedding
 - Added `velum_core::stamp` (`stamp.rs`), implementing the frozen `sha256-c1` and `sha256` canonical stamping contract (`Scheme`, `canonicalise`, `Stamp`, `hash`, `verify`, `Verdict`, `CanonError`, `StampError`, plus `stamp::sha256` facade) on top of `super::crypto`, proved against `conformance/stamp-vectors.json` with zero other core dependencies.

@@ -1,6 +1,6 @@
 {
   "name": "@iron_adamant/velum",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Launcher for the Velum binary: zero-dependency security, parsing, SSRF, and protocol toolkit. The Rust build has no npm dependencies.",
   "license": "MIT",
   "repository": {
@@ -14,11 +14,11 @@
     "bin"
   ],
   "optionalDependencies": {
-    "@iron_adamant/velum-linux-x64": "0.1.0",
-    "@iron_adamant/velum-linux-arm64": "0.1.0",
-    "@iron_adamant/velum-darwin-x64": "0.1.0",
-    "@iron_adamant/velum-darwin-arm64": "0.1.0",
-    "@iron_adamant/velum-windows-x64": "0.1.0"
+    "@iron_adamant/velum-linux-x64": "0.2.0",
+    "@iron_adamant/velum-linux-arm64": "0.2.0",
+    "@iron_adamant/velum-darwin-x64": "0.2.0",
+    "@iron_adamant/velum-darwin-arm64": "0.2.0",
+    "@iron_adamant/velum-windows-x64": "0.2.0"
   },
   "engines": {
     "node": ">=18"
