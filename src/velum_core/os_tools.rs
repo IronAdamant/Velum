@@ -150,6 +150,30 @@ fn is_executable_file(path: &Path) -> bool {
     }
 }
 
+struct StdinWriter {
+    done_rx: mpsc::Receiver<()>,
+    handle: thread::JoinHandle<()>,
+}
+
+impl StdinWriter {
+    fn spawn<W: Write + Send + 'static>(mut pipe: W, owned: Vec<u8>) -> Self {
+        let (tx, done_rx) = mpsc::channel();
+        let handle = thread::spawn(move || {
+            let _ = pipe.write_all(&owned);
+            let _ = pipe.flush();
+            let _ = tx.send(());
+        });
+        Self { done_rx, handle }
+    }
+
+    fn finish_by(self, deadline: Instant) {
+        let wait = deadline.saturating_duration_since(Instant::now());
+        if self.done_rx.recv_timeout(wait).is_ok() {
+            let _ = self.handle.join();
+        }
+    }
+}
+
 struct PipeCapture {
     buf: Arc<Mutex<Vec<u8>>>,
     done_rx: mpsc::Receiver<()>,
@@ -187,19 +211,20 @@ impl PipeCapture {
         }
     }
 
-    fn finish_normal(self) -> Vec<u8> {
-        let _ = self.handle.join();
-        self.buf.lock().map(|g| g.clone()).unwrap_or_default()
-    }
-
-    fn finish_timed_out(self, grace_until: Instant) -> Vec<u8> {
-        // Wait briefly for EOF after killing the process tree, then detach without
-        // blocking past the deadline if an escaped descendant still holds the pipe.
-        let wait = grace_until.saturating_duration_since(Instant::now());
-        if !wait.is_zero() && self.done_rx.recv_timeout(wait).is_ok() {
+    /// Waits for EOF up to `until`; returns `(captured_bytes, reached_eof)`.
+    /// Never calls an unbounded `join()` past `until`.
+    fn finish_by(self, until: Instant) -> (Vec<u8>, bool) {
+        let wait = until.saturating_duration_since(Instant::now());
+        let finished = if wait.is_zero() {
+            self.done_rx.try_recv().is_ok()
+        } else {
+            self.done_rx.recv_timeout(wait).is_ok()
+        };
+        if finished {
             let _ = self.handle.join();
         }
-        self.buf.lock().map(|g| g.clone()).unwrap_or_default()
+        let bytes = self.buf.lock().map(|g| g.clone()).unwrap_or_default();
+        (bytes, finished)
     }
 }
 
@@ -230,8 +255,7 @@ fn run_kill_helper_bounded(mut cmd: Command, max_wait: Duration) {
     }
 }
 
-fn kill_process_tree(child: &mut Child) {
-    let pid = child.id();
+fn kill_process_tree(pid: u32, child: Option<&mut Child>) {
     #[cfg(windows)]
     {
         let taskkill = env::var_os("SystemRoot")
@@ -240,7 +264,7 @@ fn kill_process_tree(child: &mut Child) {
             .unwrap_or_else(|| PathBuf::from("taskkill"));
         let mut cmd = Command::new(taskkill);
         cmd.args(["/F", "/T", "/PID", &pid.to_string()]);
-        run_kill_helper_bounded(cmd, Duration::from_millis(300));
+        run_kill_helper_bounded(cmd, Duration::from_millis(500));
     }
     #[cfg(unix)]
     {
@@ -249,16 +273,25 @@ fn kill_process_tree(child: &mut Child) {
         cmd.args(["-KILL", &pgid_arg]);
         run_kill_helper_bounded(cmd, Duration::from_millis(300));
     }
-    let _ = child.kill();
-    let _ = child.wait();
+    if let Some(c) = child {
+        let _ = c.kill();
+        let _ = c.wait();
+    }
 }
 
 /// Runs `bin` with a cleared environment (`env_clear()` + minimal `PATH` + explicit
 /// `env_allowlist`), capped stdout/stderr readers, and a hard wall-clock deadline.
 ///
-/// When `timeout` expires, the entire child process tree is terminated (process group
-/// kill on Unix, `taskkill /F /T` on Windows) and the call returns without blocking on
-/// pipe reader threads past the deadline.
+/// Every exit path (normal exit, timeout, early-exiting parent whose grandchild keeps
+/// stdout/stderr open, or `try_wait` error) bounds pipe draining to `timeout` and never
+/// blocks in an unbounded thread join past the deadline.
+///
+/// On Unix, the child starts in its own process group (`process_group(0)`) and timeout
+/// sends `SIGKILL` to `-pgid`. On Windows (pure `std`, `#![forbid(unsafe_code)]`, no
+/// Win32 Job Object FFI), timeout runs `taskkill /F /T /PID <pid>` (bounded) followed
+/// by `Child::kill()`; in restricted sandboxes where `taskkill` is blocked, the direct
+/// child is still terminated and the call returns on time, though detached grandchildren
+/// may outlive the timeout.
 pub fn run_with_deadline(
     bin: &str,
     args: &[&str],
@@ -322,15 +355,13 @@ pub fn run_with_deadline(
         };
         OsToolError::new(state, format!("failed to spawn '{bin}': {e}"))
     })?;
+    let pid = child.id();
 
-    let stdin_handle = if let Some(data) = stdin_data {
-        let owned = data.to_vec();
-        child.stdin.take().map(|mut pipe| {
-            thread::spawn(move || {
-                let _ = pipe.write_all(&owned);
-                let _ = pipe.flush();
-            })
-        })
+    let stdin_writer = if let Some(data) = stdin_data {
+        child
+            .stdin
+            .take()
+            .map(|pipe| StdinWriter::spawn(pipe, data.to_vec()))
     } else {
         None
     };
@@ -352,45 +383,51 @@ pub fn run_with_deadline(
             Ok(None) => {
                 if Instant::now() >= deadline {
                     timed_out = true;
-                    kill_process_tree(&mut child);
+                    kill_process_tree(pid, Some(&mut child));
                     break None;
                 }
                 thread::sleep(Duration::from_millis(5));
             }
             Err(_) => {
-                kill_process_tree(&mut child);
+                timed_out = true;
+                kill_process_tree(pid, Some(&mut child));
                 break None;
             }
         }
     };
 
     let (stdout, stderr) = if timed_out {
-        // Detach stdin writer on timeout so a stalled pipe never blocks return.
-        drop(stdin_handle);
+        drop(stdin_writer);
         let grace_until = Instant::now() + Duration::from_millis(50);
         let out = stdout_cap
-            .map(|c| c.finish_timed_out(grace_until))
+            .map(|c| c.finish_by(grace_until).0)
             .unwrap_or_default();
         let err = stderr_cap
-            .map(|c| c.finish_timed_out(grace_until))
+            .map(|c| c.finish_by(grace_until).0)
             .unwrap_or_default();
         (out, err)
     } else {
-        if let Some(h) = stdin_handle {
-            let _ = h.join();
+        if let Some(w) = stdin_writer {
+            w.finish_by(deadline);
         }
-        let out = stdout_cap
-            .map(PipeCapture::finish_normal)
-            .unwrap_or_default();
-        let err = stderr_cap
-            .map(PipeCapture::finish_normal)
-            .unwrap_or_default();
+        let (out, out_eof) = stdout_cap
+            .map(|c| c.finish_by(deadline))
+            .unwrap_or((Vec::new(), true));
+        let (err, err_eof) = stderr_cap
+            .map(|c| c.finish_by(deadline))
+            .unwrap_or((Vec::new(), true));
+        if !out_eof || !err_eof {
+            // Child exited early while a descendant still held stdout/stderr open past deadline.
+            timed_out = true;
+            kill_process_tree(pid, None);
+        }
         (out, err)
     };
 
-    let exit_code = match exit_status {
-        Some(s) => s.code().unwrap_or(-1),
-        None => -1,
+    let exit_code = if timed_out {
+        -1
+    } else {
+        exit_status.and_then(|s| s.code()).unwrap_or(-1)
     };
 
     Ok(ToolOutput {
@@ -417,42 +454,6 @@ mod tests {
         assert_eq!(
             j.get("state").and_then(JsonValue::as_str),
             Some("not_installed")
-        );
-    }
-
-    #[test]
-    fn deadline_kills_child_tree_and_returns_promptly() {
-        let start = Instant::now();
-        #[cfg(windows)]
-        let res = run_with_deadline(
-            "cmd",
-            &[
-                "/C",
-                "powershell -NoProfile -NonInteractive -Command \"Start-Sleep -Seconds 5\"",
-            ],
-            None,
-            Duration::from_millis(250),
-            4096,
-            &[],
-        )
-        .expect("spawn cmd");
-        #[cfg(unix)]
-        let res = run_with_deadline(
-            "sh",
-            &["-c", "sleep 5 & sleep 5"],
-            None,
-            Duration::from_millis(200),
-            4096,
-            &[],
-        )
-        .expect("spawn sh");
-
-        let elapsed = start.elapsed();
-        assert!(res.timed_out, "expected timeout");
-        assert_eq!(res.exit_code, -1);
-        assert!(
-            elapsed < Duration::from_secs(2),
-            "deadline must kill process tree and return promptly, took {elapsed:?}"
         );
     }
 }

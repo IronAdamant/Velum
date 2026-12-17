@@ -76,10 +76,34 @@ pub(super) fn match_url_credentials(bytes: &[u8], i: usize, limit: usize) -> Opt
     let auth_start = i + scheme_len;
     let mut k = auth_start;
     let mut last_at: Option<usize> = None;
+    let mut saw_colon = false;
 
-    // Scan authority only (never crosses `/`, `?`, `#`, whitespace, quotes, brackets, or `\`).
+    // Scan authority only (never crosses `/`, `?`, `#`, whitespace, unescaped quotes, brackets,
+    // or newline/tab escapes). Permits JSON-escaped `\\` / `\"` and `<` inside the password half
+    // (`user:<pass@host`) while still stopping on HTML tags outside the password.
     while k < limit {
         let b = bytes[k];
+        if b == b'\\' {
+            if k + 1 < limit && (bytes[k + 1] == b'\\' || bytes[k + 1] == b'"') {
+                k += 2;
+                continue;
+            }
+            break;
+        }
+        if b == b'<' {
+            if last_at.is_none() && saw_colon {
+                k += 1;
+                continue;
+            }
+            break;
+        }
+        if b == b'>' {
+            if last_at.is_none() && saw_colon && bytes.get(k + 1) == Some(&b'@') {
+                k += 1;
+                continue;
+            }
+            break;
+        }
         if b == b'/'
             || b == b'?'
             || b == b'#'
@@ -87,19 +111,18 @@ pub(super) fn match_url_credentials(bytes: &[u8], i: usize, limit: usize) -> Opt
             || b == b'"'
             || b == b'\''
             || b == b'`'
-            || b == b'<'
-            || b == b'>'
             || b == b')'
             || b == b'('
             || b == b'}'
             || b == b'{'
             || b == b','
             || b == b';'
-            || b == b'\\'
         {
             break;
         }
-        if b == b'@' {
+        if b == b':' {
+            saw_colon = true;
+        } else if b == b'@' {
             last_at = Some(k);
         }
         k += 1;
@@ -125,12 +148,15 @@ pub(super) fn match_url_credentials(bytes: &[u8], i: usize, limit: usize) -> Opt
     if user.is_empty() || pass.is_empty() {
         return None;
     }
-    // Skip obvious template or exact already-redacted placeholders.
-    let pass_is_exact_redacted = std::str::from_utf8(pass)
-        .ok()
-        .is_some_and(is_exact_redacted_sentinel);
-    if pass.starts_with(b"$")
-        || pass.starts_with(b"<")
+    // Skip obvious template placeholders (`$ENV_VAR`, `${ENV_VAR}`, `<placeholder>`, `***`)
+    // or exact already-redacted sentinels; do NOT skip real passwords starting with `$` or `<`.
+    let pass_str = std::str::from_utf8(pass).ok();
+    let pass_is_exact_redacted = pass_str.is_some_and(is_exact_redacted_sentinel);
+    let pass_is_env_template = pass_str.is_some_and(is_url_env_template);
+    let pass_is_angle_placeholder =
+        pass.len() >= 2 && pass[0] == b'<' && pass[pass.len() - 1] == b'>';
+    if pass_is_env_template
+        || pass_is_angle_placeholder
         || pass_is_exact_redacted
         || userinfo == b"[REDACTED:url_credentials]"
         || is_repeated_char(pass) && pass[0] == b'*'
@@ -146,6 +172,20 @@ pub(super) fn match_url_credentials(bytes: &[u8], i: usize, limit: usize) -> Opt
         },
         auth_end,
     ))
+}
+
+fn is_url_env_template(pass: &str) -> bool {
+    if let Some(rest) = pass.strip_prefix("${") {
+        return rest.ends_with('}') && rest.len() >= 2;
+    }
+    if let Some(rest) = pass.strip_prefix('$') {
+        return !rest.is_empty()
+            && rest.as_bytes()[0].is_ascii_uppercase()
+            && rest
+                .bytes()
+                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_');
+    }
+    false
 }
 
 // Rule 16a: Discord webhook URL

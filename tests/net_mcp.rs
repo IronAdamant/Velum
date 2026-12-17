@@ -6,7 +6,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use velum::cli;
 use velum::embed::{check_embedded_dir, compiled_core_stamp};
@@ -21,7 +21,9 @@ use velum::velum_core::mcp::{
     handle_jsonrpc_line, Access, ErrorClass, McpHandler, McpServerInfo, PromptSpec, ResourceSpec,
     ToolAnnotations, ToolResult, ToolSpec, MAX_LINE_BYTES,
 };
-use velum::velum_core::os_tools::{probe_binary, ToolLedgerEntry, ToolLedgerState};
+use velum::velum_core::os_tools::{
+    probe_binary, run_with_deadline, ToolLedgerEntry, ToolLedgerState,
+};
 use velum::velum_core::ssrf::{
     is_blocked_hostname, is_blocked_ip, validate_and_resolve, validate_url_syntax,
 };
@@ -715,7 +717,6 @@ fn os_tools_probe_ledger_and_deadline() {
 
     #[cfg(unix)]
     {
-        use velum::velum_core::os_tools::run_with_deadline;
         assert_eq!(probe_binary("sh"), ToolLedgerState::Pass);
 
         // Env clearing: secret env var NOT leaked unless allowlisted; output cap enforced.
@@ -733,17 +734,104 @@ fn os_tools_probe_ledger_and_deadline() {
         // HOME is stripped by env_clear()!
         assert_eq!(String::from_utf8_lossy(&out.stdout), "visible_ok|");
 
-        // Timeout enforcement kills child cleanly.
+        // Timeout enforcement kills entire process group (including grandchild PID) cleanly.
+        let pid_file = env::temp_dir().join(format!("velum-gc-pid-{}", id_hex(8)));
+        let cmd_str = format!("(sleep 5 & echo $! > '{}'; wait)", pid_file.display());
+        let start = Instant::now();
         let timed = run_with_deadline(
             "sh",
-            &["-c", "sleep 5"],
+            &["-c", &cmd_str],
             None,
-            Duration::from_millis(120),
+            Duration::from_millis(250),
             1024,
             &[],
         )
-        .expect("run sleep with tight deadline");
-        assert!(timed.timed_out, "sleep 5 must hit 120ms deadline");
+        .expect("run sh tree with tight deadline");
+        let elapsed = start.elapsed();
+        assert!(timed.timed_out, "tree must hit 250ms deadline");
+        assert!(elapsed < Duration::from_secs(2), "took {elapsed:?}");
+        if let Ok(pid_txt) = fs::read_to_string(&pid_file) {
+            let gc_pid = pid_txt.trim();
+            if !gc_pid.is_empty() {
+                let alive = std::process::Command::new("kill")
+                    .args(["-0", gc_pid])
+                    .status()
+                    .map(|s| s.success())
+                    .unwrap_or(false);
+                assert!(!alive, "grandchild pid {gc_pid} must be terminated");
+            }
+        }
+        let _ = fs::remove_file(&pid_file);
+
+        // Early-exiting parent whose grandchild keeps stdout open MUST NOT hang past deadline.
+        let start2 = Instant::now();
+        let early = run_with_deadline(
+            "sh",
+            &["-c", "sleep 5 & exit 0"],
+            None,
+            Duration::from_millis(250),
+            1024,
+            &[],
+        )
+        .expect("run early-exit parent");
+        let elapsed2 = start2.elapsed();
+        assert!(
+            early.timed_out,
+            "early-exit parent with open grandchild stdout must time out"
+        );
+        assert!(
+            elapsed2 < Duration::from_secs(2),
+            "early-exit parent must not hang past deadline; took {elapsed2:?}"
+        );
+    }
+
+    #[cfg(windows)]
+    {
+        // 1. Waiting parent with slow grandchild returns promptly on timeout.
+        let start = Instant::now();
+        let timed = run_with_deadline(
+            "cmd",
+            &[
+                "/C",
+                "powershell -NoProfile -NonInteractive -Command \"Start-Sleep -Seconds 5\"",
+            ],
+            None,
+            Duration::from_millis(250),
+            4096,
+            &[],
+        )
+        .expect("spawn cmd");
+        let elapsed = start.elapsed();
+        assert!(timed.timed_out, "expected timeout");
+        assert_eq!(timed.exit_code, -1);
+        assert!(
+            elapsed < Duration::from_secs(2),
+            "deadline must return promptly, took {elapsed:?}"
+        );
+
+        // 2. Early-exiting parent whose grandchild inherits stdout MUST NOT hang past deadline.
+        let start2 = Instant::now();
+        let early = run_with_deadline(
+            "cmd",
+            &[
+                "/C",
+                "start /B powershell -NoProfile -NonInteractive -Command Start-Sleep 4",
+            ],
+            None,
+            Duration::from_millis(300),
+            4096,
+            &[],
+        )
+        .expect("spawn early-exit cmd");
+        let elapsed2 = start2.elapsed();
+        assert!(
+            early.timed_out,
+            "early-exit parent with open grandchild stdout must time out"
+        );
+        assert!(
+            elapsed2 < Duration::from_secs(2),
+            "early-exit parent must not hang past deadline, took {elapsed2:?}"
+        );
     }
 }
 

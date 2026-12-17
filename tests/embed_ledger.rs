@@ -131,18 +131,27 @@ fn subset_embedding_validates_hashes_deps_and_mod_rs() {
     assert_eq!(dep_code, 1);
     assert!(String::from_utf8_lossy(&out).contains("crypto.rs"));
 
-    // 3. Subset mod.rs with arbitrary code MUST fail.
-    let bad_mod_dir = root.join("bad_mod");
-    fs::create_dir_all(&bad_mod_dir).unwrap();
-    fs::copy(core_dir.join("crypto.rs"), bad_mod_dir.join("crypto.rs")).unwrap();
-    fs::write(
-        bad_mod_dir.join("mod.rs"),
+    // 3. Subset mod.rs with arbitrary code or path-redirection attributes MUST fail.
+    for (idx, bad_src) in [
         "pub mod crypto;\npub fn injected() {}\n",
-    )
-    .unwrap();
-    let bad_mod = check_embedded_dir(&bad_mod_dir).unwrap();
-    assert!(!bad_mod.matched);
-    assert!(bad_mod.modified.iter().any(|f| f == "mod.rs"));
+        "#[path = \"../evil_backdoor.rs\"]\npub mod crypto;\n",
+        "#[cfg_attr(all(), path = \"../evil.rs\")]\npub mod crypto;\n",
+        "#[doc = include_str!(\"../evil.rs\")]\npub mod crypto;\n",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let bad_mod_dir = root.join(format!("bad_mod_{idx}"));
+        fs::create_dir_all(&bad_mod_dir).unwrap();
+        fs::copy(core_dir.join("crypto.rs"), bad_mod_dir.join("crypto.rs")).unwrap();
+        fs::write(bad_mod_dir.join("mod.rs"), bad_src).unwrap();
+        let bad_mod = check_embedded_dir(&bad_mod_dir).unwrap();
+        assert!(
+            !bad_mod.matched,
+            "subset mod.rs case {idx} must be rejected: {bad_src}"
+        );
+        assert!(bad_mod.modified.iter().any(|f| f == "mod.rs"));
+    }
 
     // 4. Modified file inside subset MUST fail and name the file.
     let mut modified_crypto = fs::read_to_string(ok_dir.join("crypto.rs")).unwrap();

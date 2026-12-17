@@ -317,15 +317,53 @@ fn collect_braced_modules(tokens: &[Token], start: usize, deps: &mut BTreeSet<St
     }
 }
 
-/// Validates that `mod.rs` in a subset copy contains only module attributes and
-/// `[pub[(...)]] mod <name>;` declarations for modules present in `present_files`.
+fn is_allowed_subset_attr(tokens: &[Token], start: usize, end: usize) -> bool {
+    let Some(Token::Ident(name)) = tokens.get(start) else {
+        return false;
+    };
+    if !matches!(
+        name.as_str(),
+        "allow" | "warn" | "deny" | "forbid" | "expect" | "doc" | "cfg"
+    ) {
+        return false;
+    }
+    for tok in &tokens[start + 1..end] {
+        match tok {
+            Token::Bang => return false,
+            Token::Ident(id)
+                if matches!(
+                    id.as_str(),
+                    "path"
+                        | "cfg_attr"
+                        | "include"
+                        | "include_str"
+                        | "include_bytes"
+                        | "macro_use"
+                        | "macro_export"
+                        | "link"
+                        | "export_name"
+                        | "no_mangle"
+                ) =>
+            {
+                return false;
+            }
+            _ => {}
+        }
+    }
+    true
+}
+
+/// Validates that `mod.rs` in a subset copy contains only allow-listed safe
+/// attributes (`allow`/`warn`/`deny`/`forbid`/`expect`/`doc`/`cfg`, never
+/// `path`, `cfg_attr`, or macros) and `[pub[(...)]] mod <name>;` declarations
+/// for modules present in `present_files`.
 pub fn is_valid_subset_mod_rs(source: &str, present_files: &BTreeSet<String>) -> bool {
     let tokens = tokenize_rust(source);
     let mut i = 0usize;
     let mut mod_count = 0usize;
 
     while i < tokens.len() {
-        // Inner or outer attribute: `#![...]` or `#[...]`.
+        // Inner or outer attribute: `#![...]` or `#[...]`, strictly allow-listed.
         if matches!(tokens[i], Token::Hash) {
             i += 1;
             if matches!(tokens.get(i), Some(Token::Bang)) {
@@ -335,6 +373,7 @@ pub fn is_valid_subset_mod_rs(source: &str, present_files: &BTreeSet<String>) ->
                 return false;
             }
             i += 1;
+            let attr_start = i;
             let mut depth = 1usize;
             while i < tokens.len() && depth > 0 {
                 match tokens[i] {
@@ -345,6 +384,10 @@ pub fn is_valid_subset_mod_rs(source: &str, present_files: &BTreeSet<String>) ->
                 i += 1;
             }
             if depth != 0 {
+                return false;
+            }
+            let attr_end = i - 1;
+            if !is_allowed_subset_attr(&tokens, attr_start, attr_end) {
                 return false;
             }
             continue;
@@ -442,6 +485,22 @@ mod tests {
         ));
         assert!(!is_valid_subset_mod_rs(
             "pub mod crypto;\npub fn extra() {}\n",
+            &present
+        ));
+        assert!(!is_valid_subset_mod_rs(
+            "#[path = \"../evil_backdoor.rs\"]\npub mod crypto;\n",
+            &present
+        ));
+        assert!(!is_valid_subset_mod_rs(
+            "#[cfg_attr(all(), path = \"../evil.rs\")]\npub mod crypto;\n",
+            &present
+        ));
+        assert!(!is_valid_subset_mod_rs(
+            "#[doc = include_str!(\"../evil.rs\")]\npub mod crypto;\n",
+            &present
+        ));
+        assert!(is_valid_subset_mod_rs(
+            "#![forbid(unsafe_code)]\n#[cfg(unix)]\npub mod crypto;\n#[doc = \"stamps\"]\npub mod stamp;\n",
             &present
         ));
     }

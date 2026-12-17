@@ -15,7 +15,14 @@ use super::privacy_tokens_helpers::fast_shannon_entropy;
 /// so metadata keys like `password_length`, `token_count`, `public_key`,
 /// `primary_key`, and `cache_key` do not false-positive.
 pub(super) fn classify_sensitive_ident(ident: &str) -> Option<SecretKind> {
-    let bytes = ident.as_bytes();
+    // Allow version/index suffixes like `prod_key_2026` or `auth_token_2`.
+    let trimmed = ident.trim_end_matches(|c: char| c.is_ascii_digit());
+    let base = if trimmed.len() < ident.len() {
+        trimmed.trim_end_matches(['_', '-'])
+    } else {
+        ident
+    };
+    let bytes = base.as_bytes();
     if bytes.len() < 3 {
         return None;
     }

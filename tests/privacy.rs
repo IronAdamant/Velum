@@ -423,3 +423,101 @@ fn redos_linear_time_100kib_stress_suite() {
     );
     assert!(fenced_us.starts_with("<untrusted_source "));
 }
+
+#[test]
+fn chained_inner_keys_and_special_url_passwords_are_redacted() {
+    // Finding 3: camelCase and digit-bearing inner keys in chained assignments must
+    // redact the RHS secret, never the key name.
+    let chained = [
+        (
+            "secret: awsSecretAccessKey=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+            "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+            "awsSecretAccessKey=",
+        ),
+        (
+            "password: dbPassword=Tr0ub4dor&3!",
+            "Tr0ub4dor&3!",
+            "dbPassword=",
+        ),
+        (
+            "secret: prod_key_2026=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+            "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+            "prod_key_2026=",
+        ),
+        (
+            "token: auth_token_2=xK9mP2vQ8nL4wR7t9aB",
+            "xK9mP2vQ8nL4wR7t9aB",
+            "auth_token_2=",
+        ),
+    ];
+    for (input, secret, kept_key) in chained {
+        let res = redact(input, PrivacyMode::Strict).expect("redact");
+        assert!(res.rejected, "strict mode must reject: {input}");
+        assert!(
+            !res.text.contains(secret),
+            "secret leaked in {:?} -> {:?}",
+            input,
+            res.text
+        );
+        assert!(
+            res.text.contains(kept_key),
+            "inner key should stay visible in {:?} -> {:?}",
+            input,
+            res.text
+        );
+        let second = redact(&res.text, PrivacyMode::Redact).expect("second pass");
+        assert_eq!(second.text, res.text, "must be idempotent for {input}");
+    }
+
+    // Finding 4: URL passwords starting with `$` or `<` or containing JSON escapes `\\` / `\"`.
+    let urls = [
+        (
+            "https://admin:$up3rS3cr3tPass!@db.example.invalid/app",
+            "$up3rS3cr3tPass!",
+        ),
+        (
+            "postgres://admin:$ecretDbPass99!@db.example.invalid/prod",
+            "$ecretDbPass99!",
+        ),
+        (
+            "https://admin:<MyS3cr3tPass!@db.example.invalid/app",
+            "<MyS3cr3tPass!",
+        ),
+        (
+            r#"{"url":"https://admin:My\\S3cr3tPass!@db.example.invalid/app"}"#,
+            r#"My\\S3cr3tPass!"#,
+        ),
+        (
+            r#"{"url":"https://admin:My\"S3cr3tPass!@db.example.invalid/app"}"#,
+            r#"My\"S3cr3tPass!"#,
+        ),
+    ];
+    for (input, secret) in urls {
+        let res = redact(input, PrivacyMode::Strict).expect("redact");
+        assert!(res.rejected, "strict mode must reject URL: {input}");
+        assert!(
+            !res.text.contains(secret),
+            "URL password leaked in {:?} -> {:?}",
+            input,
+            res.text
+        );
+        assert!(
+            res.text.contains("[REDACTED:url_credentials]"),
+            "expected url_credentials redaction in {:?}",
+            res.text
+        );
+        let second = redact(&res.text, PrivacyMode::Redact).expect("second pass");
+        assert_eq!(second.text, res.text, "must be idempotent for {input}");
+    }
+
+    // Genuine URL template placeholders remain unredacted.
+    for safe_url in [
+        "https://user:$DB_PASSWORD@db.example.invalid/app",
+        "https://user:${DB_PASS}@db.example.invalid/app",
+        "https://user:<password>@db.example.invalid/app",
+    ] {
+        let res = redact(safe_url, PrivacyMode::Strict).expect("redact");
+        assert!(!res.rejected, "placeholder URL must stay clean: {safe_url}");
+        assert_eq!(res.text, safe_url);
+    }
+}

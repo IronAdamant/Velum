@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-//! Velum: zero-dependency, pure-std Rust foundation for Mnema, Atlas, and Mem-Harness.
+//! Velum: zero-dependency, pure-std Rust foundation for Mnema, Atlas, Praxis, and Mem-Harness.
 
 pub mod cli;
 pub mod cli_help;

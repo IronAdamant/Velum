@@ -27,7 +27,7 @@ A Velum core directory stamp deterministically fingerprints `*.rs` files directl
 `velum embed-check <DIR>` verifies both full copies and subset copies against `conformance/core-stamps.txt`:
 - Checks every present file against a release's per-file hashes (preferring the newest matching release).
 - Parses Rust source outside comments and string literals to verify every sibling `super::<module>` dependency referenced by a present file is also present in `<DIR>`.
-- For a full copy, checks `mod.rs` by exact hash. For a strict subset copy, allows a `mod.rs` containing only attributes and `[pub] mod <present>;` declarations.
+- For a full copy, checks `mod.rs` by exact hash. For a strict subset copy, allows a `mod.rs` containing only allow-listed safe attributes (`allow`, `warn`, `deny`, `forbid`, `expect`, `doc`, `cfg` -- never `path`, `cfg_attr`, or macros) and `[pub] mod <present>;` declarations.
 - Exits `0` printing the matched release and copy kind (`full` or `subset`), or exits `1` naming every modified, extra, or missing file.
 
 ## 3. Crypto, Canonical Stamps, Codecs & Unicode
@@ -89,7 +89,7 @@ A Velum core directory stamp deterministically fingerprints `*.rs` files directl
 - **OS Tools (`os_tools.rs`):**
   - 5-state `ToolLedgerState`: `pass`, `fail`, `not_installed`, `unsupported_env`, `not_run`.
   - `probe_binary`: checks `PATH` without spawning a process.
-  - `run_with_deadline`: clears inherited environment (`env_clear`), preserves minimal safe vars, caps stdout/stderr, terminates the entire child process tree on timeout (process group kill on Unix, `taskkill /F /T` on Windows), and detaches pipe reader/writer threads past a short grace window so the call returns on time.
+  - `run_with_deadline`: clears inherited environment (`env_clear`), preserves minimal safe vars, caps stdout/stderr, and bounds both child execution and pipe draining to `timeout` on every exit path (including when a parent exits early while a grandchild keeps stdout/stderr open). On Unix, puts the child in its own process group (`process_group(0)`) and sends `SIGKILL` to `-pgid`. On Windows (pure `std`, `#![forbid(unsafe_code)]`, no Win32 Job Object FFI), runs bounded `taskkill /F /T /PID <pid>` followed by `Child::kill()`; in restricted sandboxes where `taskkill` is blocked, direct child termination and on-time return still hold, though detached grandchildren may outlive the timeout.
 
 ## 8. MCP JSON-RPC 2.0 Engine (`mcp.rs`, `mcp_dispatch.rs`)
 

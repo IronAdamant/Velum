@@ -197,6 +197,36 @@ pub(super) fn scan_context_assignments(input: &str, covered: &[Span]) -> Vec<Spa
         }
 
         let raw_val = &input[val_start..val_end];
+        // Chained assignment (`secret: awsSecretAccessKey=<value>`, `secret: foo=<value>`):
+        // when an unquoted scan stops at a mid-token `=` right after a plain identifier, never
+        // redact the inner key name. If the inner key is itself sensitive, advance so it is
+        // scanned with its own rule; otherwise redact the RHS value after `=` under `kind`.
+        if quote_kind.is_none()
+            && val_end < len
+            && bytes[val_end] == b'='
+            && is_chained_key_ident(raw_val)
+        {
+            if classify_sensitive_ident(raw_val).is_some() {
+                i = ident_end;
+                continue;
+            }
+            let rhs_start = val_end + 1;
+            let rhs_end = scan_unquoted_value(bytes, rhs_start, len);
+            if rhs_start < rhs_end
+                && !overlaps_any(covered, rhs_start, rhs_end)
+                && should_redact_context_value(&input[rhs_start..rhs_end], kind, false)
+            {
+                spans.push(Span {
+                    start: rhs_start,
+                    end: rhs_end,
+                    rule: kind.rule_name(),
+                });
+                i = rhs_end.max(ident_end);
+                continue;
+            }
+            i = ident_end;
+            continue;
+        }
         if !raw_val.eq_ignore_ascii_case(ident)
             && should_redact_context_value(raw_val, kind, quote_kind.is_some())
         {
@@ -240,6 +270,15 @@ fn advance_unredacted(
             }
         }
     }
+}
+
+fn is_chained_key_ident(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    !bytes.is_empty()
+        && (bytes[0].is_ascii_alphabetic() || bytes[0] == b'_')
+        && bytes
+            .iter()
+            .all(|&b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
 fn overlaps_any(covered: &[Span], start: usize, end: usize) -> bool {

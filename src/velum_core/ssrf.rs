@@ -220,9 +220,12 @@ pub fn is_blocked_hostname(host: &str, allow_loopback: bool) -> bool {
         return true;
     }
 
-    // Direct IP literal check.
+    // Direct IP literal check (standard IPv4/IPv6 plus BSD non-dotted decimal/octal/hex IPv4).
     if let Ok(ip) = normalized.parse::<IpAddr>() {
         return is_blocked_ip(ip, allow_loopback);
+    }
+    if let Some(v4) = parse_non_dotted_ipv4(&normalized) {
+        return is_blocked_ip(IpAddr::V4(v4), allow_loopback);
     }
 
     // Loopback aliases.
@@ -249,6 +252,57 @@ pub fn is_blocked_hostname(host: &str, allow_loopback: bool) -> bool {
     }
 
     false
+}
+
+fn parse_ipv4_part(part: &str) -> Option<u32> {
+    if part.is_empty() {
+        return None;
+    }
+    if let Some(hex) = part.strip_prefix("0x").or_else(|| part.strip_prefix("0X")) {
+        if hex.is_empty() {
+            return None;
+        }
+        return u32::from_str_radix(hex, 16).ok();
+    }
+    if part.len() > 1 && part.starts_with('0') {
+        return u32::from_str_radix(part, 8).ok();
+    }
+    part.parse::<u32>().ok()
+}
+
+/// Parses BSD `inet_aton` IPv4 forms (`2130706433`, `0x7f000001`, `0177.0.0.1`, `127.1`).
+fn parse_non_dotted_ipv4(host: &str) -> Option<Ipv4Addr> {
+    let parts: Vec<&str> = host.split('.').collect();
+    if parts.is_empty() || parts.len() > 4 {
+        return None;
+    }
+    let mut vals = [0u32; 4];
+    for (idx, part) in parts.iter().enumerate() {
+        vals[idx] = parse_ipv4_part(part)?;
+    }
+    let ip_u32 = match parts.len() {
+        1 => vals[0],
+        2 => {
+            if vals[0] > 0xff || vals[1] > 0x00ff_ffff {
+                return None;
+            }
+            (vals[0] << 24) | vals[1]
+        }
+        3 => {
+            if vals[0] > 0xff || vals[1] > 0xff || vals[2] > 0xffff {
+                return None;
+            }
+            (vals[0] << 24) | (vals[1] << 16) | vals[2]
+        }
+        4 => {
+            if vals.iter().any(|&v| v > 0xff) {
+                return None;
+            }
+            (vals[0] << 24) | (vals[1] << 16) | (vals[2] << 8) | vals[3]
+        }
+        _ => return None,
+    };
+    Some(Ipv4Addr::from(ip_u32))
 }
 
 /// Validates HTTP/HTTPS URL syntax and returns `(scheme, host, port, path_and_query)`.
@@ -501,6 +555,15 @@ mod tests {
         assert!(validate_url_syntax("https://b\u{00fc}cher-pin.test/").is_err());
         assert!(validate_and_resolve("https://b\u{00fc}cher-pin.test/", false).is_err());
         assert!(is_blocked_hostname("b\u{00fc}cher-pin.test", true));
+        // Non-dotted IPv4 literals (decimal, octal, hex, short form).
+        for lb in ["2130706433", "0177.0.0.1", "0x7f000001", "127.1"] {
+            assert!(is_blocked_hostname(lb, false), "{lb} must block");
+            assert!(!is_blocked_hostname(lb, true), "{lb} allowed w/ loopback");
+        }
+        for priv_ip in ["0xa9fea9fe", "2852039166", "10.1", "167772161"] {
+            assert!(is_blocked_hostname(priv_ip, true), "{priv_ip} must block");
+        }
+        assert!(!is_blocked_hostname("1572395042", false)); // 93.184.216.34
         let ok = validate_url_syntax("https://Example.COM:8443/v1?a=1#frag").unwrap();
         assert_eq!(
             ok,
