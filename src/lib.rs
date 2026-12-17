@@ -3,7 +3,9 @@
 //! Velum: zero-dependency, pure-std Rust foundation for Mnema, Atlas, and Mem-Harness.
 
 pub mod cli;
+pub mod cli_help;
 pub mod embed;
+pub mod embed_deps;
 pub mod ready;
 pub mod velum_core;
 

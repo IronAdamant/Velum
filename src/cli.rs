@@ -5,27 +5,14 @@ use std::fs;
 use std::io::{self, Read, Write};
 use std::path::Path;
 
-use crate::embed::{check_embedded_dir, compiled_core_stamp, dir_core_stamp};
+use crate::cli_help::{subcommand_help, USAGE};
+use crate::embed::{check_embedded_dir, compiled_core_stamp, dir_core_stamp, format_ledger_block};
 use crate::ready::{ready_json, ready_text};
 use crate::velum_core::crypto::sha256_hex;
 use crate::velum_core::json::JsonValue;
 use crate::velum_core::privacy::{redact, PrivacyMode};
 use crate::velum_core::ssrf::validate_and_resolve;
 use crate::velum_core::unicode::tombstone_hash;
-
-const USAGE: &str = "\
-velum — zero-dependency Rust security & protocol foundation
-
-USAGE:
-  velum ready [--json]
-  velum redact [--mode redact|strict|off] [FILE|-]
-  velum hash [--tombstone] [FILE|-]
-  velum core-stamp [DIR] [--json]
-  velum embed-check <DIR> [--json]
-  velum ssrf-check [--allow-loopback] [--json] <URL>
-  velum --version
-  velum help
-";
 
 /// Entry point reading process arguments and stdio.
 pub fn run_from_env() -> u8 {
@@ -36,6 +23,10 @@ pub fn run_from_env() -> u8 {
     let mut out = stdout.lock();
     let mut err = stderr.lock();
     run(&args, stdin.lock(), &mut out, &mut err)
+}
+
+fn has_help_flag(args: &[String]) -> bool {
+    args.iter().any(|a| a == "--help" || a == "-h")
 }
 
 /// Testable CLI dispatcher returning a process exit code (`0` = ok).
@@ -54,6 +45,13 @@ pub fn run<R: Read, W1: Write, W2: Write>(
     };
 
     let rest = &args[1..];
+    if let Some(help_text) = subcommand_help(sub) {
+        if has_help_flag(rest) {
+            let _ = write!(stdout, "{help_text}");
+            return 0;
+        }
+    }
+
     match sub {
         "ready" => cmd_ready(rest, stdout, stderr),
         "redact" => cmd_redact(rest, stdin, stdout, stderr),
@@ -66,6 +64,15 @@ pub fn run<R: Read, W1: Write, W2: Write>(
             0
         }
         "help" | "--help" | "-h" => {
+            if let Some(target) = rest.first() {
+                if let Some(text) = subcommand_help(target.as_str()) {
+                    let _ = write!(stdout, "{text}");
+                    return 0;
+                }
+                let _ = writeln!(stderr, "unknown subcommand: {target}\n");
+                let _ = write!(stderr, "{USAGE}");
+                return 2;
+            }
             let _ = write!(stdout, "{USAGE}");
             0
         }
@@ -95,14 +102,16 @@ fn cmd_ready<W1: Write, W2: Write>(args: &[String], stdout: &mut W1, stderr: &mu
     0
 }
 
-fn read_input_bytes<R: Read>(path_arg: Option<&str>, mut stdin: R) -> io::Result<Vec<u8>> {
+fn read_input_bytes<R: Read>(path_arg: Option<&str>, mut stdin: R) -> Result<Vec<u8>, String> {
     match path_arg {
         None | Some("-") => {
             let mut buf = Vec::new();
-            stdin.read_to_end(&mut buf)?;
+            stdin
+                .read_to_end(&mut buf)
+                .map_err(|e| format!("failed to read stdin: {e}"))?;
             Ok(buf)
         }
-        Some(path) => fs::read(path),
+        Some(path) => fs::read(path).map_err(|e| format!("failed to read '{path}': {e}")),
     }
 }
 
@@ -122,6 +131,8 @@ fn cmd_redact<R: Read, W1: Write, W2: Write>(
     stderr: &mut W2,
 ) -> u8 {
     let mut mode = PrivacyMode::Redact;
+    let mut explain = false;
+    let mut as_json = false;
     let mut file: Option<&str> = None;
     let mut i = 0;
 
@@ -152,6 +163,10 @@ fn cmd_redact<R: Read, W1: Write, W2: Write>(
                     return 2;
                 }
             }
+        } else if arg == "--explain" {
+            explain = true;
+        } else if arg == "--json" {
+            as_json = true;
         } else if arg.starts_with('-') && arg != "-" {
             let _ = writeln!(stderr, "unexpected flag for redact: {arg}");
             return 2;
@@ -166,28 +181,64 @@ fn cmd_redact<R: Read, W1: Write, W2: Write>(
 
     let bytes = match read_input_bytes(file, stdin) {
         Ok(b) => b,
-        Err(e) => {
-            let _ = writeln!(stderr, "failed to read input: {e}");
+        Err(msg) => {
+            let _ = writeln!(stderr, "{msg}");
             return 2;
         }
     };
     let text = match String::from_utf8(bytes) {
         Ok(t) => t,
         Err(e) => {
-            let _ = writeln!(stderr, "input is not valid UTF-8: {e}");
+            let src = file.unwrap_or("stdin");
+            let _ = writeln!(stderr, "input '{src}' is not valid UTF-8: {e}");
             return 2;
         }
     };
 
     match redact(&text, mode) {
         Ok(res) => {
-            let _ = write!(stdout, "{}", res.text);
+            if as_json {
+                let findings = res
+                    .findings
+                    .iter()
+                    .map(|f| {
+                        JsonValue::object(vec![
+                            ("rule", JsonValue::Str(f.rule.clone())),
+                            ("start", JsonValue::Int(f.start as i64)),
+                            ("end", JsonValue::Int(f.end as i64)),
+                        ])
+                    })
+                    .collect();
+                let obj = JsonValue::object(vec![
+                    ("text", JsonValue::Str(res.text.clone())),
+                    ("rejected", JsonValue::Bool(res.rejected)),
+                    ("findings", JsonValue::Array(findings)),
+                ]);
+                let _ = writeln!(stdout, "{}", obj.to_json_string());
+            } else {
+                let _ = write!(stdout, "{}", res.text);
+            }
+            if explain && !as_json {
+                if res.findings.is_empty() {
+                    let _ = writeln!(stderr, "redact: 0 findings");
+                } else {
+                    for f in &res.findings {
+                        let _ = writeln!(
+                            stderr,
+                            "redact: rule={} offset={}..{}",
+                            f.rule, f.start, f.end
+                        );
+                    }
+                }
+            }
             if res.rejected {
-                let _ = writeln!(
-                    stderr,
-                    "strict privacy policy rejected input ({} finding(s))",
-                    res.findings.len()
-                );
+                if !as_json {
+                    let _ = writeln!(
+                        stderr,
+                        "strict privacy policy rejected input ({} finding(s))",
+                        res.findings.len()
+                    );
+                }
                 1
             } else {
                 0
@@ -225,8 +276,8 @@ fn cmd_hash<R: Read, W1: Write, W2: Write>(
 
     let bytes = match read_input_bytes(file, stdin) {
         Ok(b) => b,
-        Err(e) => {
-            let _ = writeln!(stderr, "failed to read input: {e}");
+        Err(msg) => {
+            let _ = writeln!(stderr, "{msg}");
             return 2;
         }
     };
@@ -238,7 +289,11 @@ fn cmd_hash<R: Read, W1: Write, W2: Write>(
                 0
             }
             Err(e) => {
-                let _ = writeln!(stderr, "tombstone hash requires valid UTF-8: {e}");
+                let src = file.unwrap_or("stdin");
+                let _ = writeln!(
+                    stderr,
+                    "tombstone hash requires valid UTF-8 in '{src}': {e}"
+                );
                 2
             }
         }
@@ -250,20 +305,45 @@ fn cmd_hash<R: Read, W1: Write, W2: Write>(
 
 fn cmd_core_stamp<W1: Write, W2: Write>(args: &[String], stdout: &mut W1, stderr: &mut W2) -> u8 {
     let mut as_json = false;
+    let mut ledger = false;
+    let mut release: Option<&str> = None;
     let mut dir: Option<&str> = None;
+    let mut i = 0;
 
-    for a in args {
+    while i < args.len() {
+        let a = args[i].as_str();
         if a == "--json" {
             as_json = true;
+        } else if a == "--ledger" {
+            ledger = true;
+        } else if a == "--release" {
+            i += 1;
+            if i >= args.len() {
+                let _ = writeln!(stderr, "--release requires a version label");
+                return 2;
+            }
+            release = Some(args[i].as_str());
+        } else if let Some(val) = a.strip_prefix("--release=") {
+            if val.is_empty() {
+                let _ = writeln!(stderr, "--release requires a non-empty version label");
+                return 2;
+            }
+            release = Some(val);
         } else if a.starts_with('-') {
             let _ = writeln!(stderr, "unexpected flag for core-stamp: {a}");
             return 2;
         } else if dir.is_none() {
-            dir = Some(a.as_str());
+            dir = Some(a);
         } else {
             let _ = writeln!(stderr, "unexpected extra argument for core-stamp: {a}");
             return 2;
         }
+        i += 1;
+    }
+
+    if as_json && ledger {
+        let _ = writeln!(stderr, "cannot combine --json and --ledger");
+        return 2;
     }
 
     let stamp = match dir {
@@ -277,7 +357,10 @@ fn cmd_core_stamp<W1: Write, W2: Write>(args: &[String], stdout: &mut W1, stderr
         },
     };
 
-    if as_json {
+    if ledger {
+        let label = release.unwrap_or(env!("CARGO_PKG_VERSION"));
+        let _ = write!(stdout, "{}", format_ledger_block(label, &stamp));
+    } else if as_json {
         let _ = writeln!(stdout, "{}", stamp.to_json().to_json_string());
     } else {
         let _ = writeln!(stdout, "{}", stamp.combined_sha256);
@@ -322,21 +405,31 @@ fn cmd_embed_check<W1: Write, W2: Write>(args: &[String], stdout: &mut W1, stder
     if as_json {
         let _ = writeln!(stdout, "{}", report.to_json().to_json_string());
     } else if report.matched {
-        let _ = writeln!(stdout, "embed-check: OK (stamp={})", report.actual_stamp);
+        let rel = report.release.as_deref().unwrap_or("unknown");
+        let kind = report.copy_kind.as_deref().unwrap_or("full");
+        let _ = writeln!(
+            stdout,
+            "embed-check: OK (release={rel} kind={kind} files={} stamp={})",
+            report.checked_files.len(),
+            report.actual_stamp
+        );
     } else {
         let _ = writeln!(
             stdout,
             "embed-check: MISMATCH (expected={} actual={})",
             report.expected_stamp, report.actual_stamp
         );
+        if !report.modified.is_empty() {
+            let _ = writeln!(stdout, "  modified:     {}", report.modified.join(", "));
+        }
+        if !report.missing_deps.is_empty() {
+            let _ = writeln!(stdout, "  missing_deps: {}", report.missing_deps.join(", "));
+        }
         if !report.missing.is_empty() {
-            let _ = writeln!(stdout, "  missing:  {}", report.missing.join(", "));
+            let _ = writeln!(stdout, "  missing:      {}", report.missing.join(", "));
         }
         if !report.extra.is_empty() {
-            let _ = writeln!(stdout, "  extra:    {}", report.extra.join(", "));
-        }
-        if !report.modified.is_empty() {
-            let _ = writeln!(stdout, "  modified: {}", report.modified.join(", "));
+            let _ = writeln!(stdout, "  extra:        {}", report.extra.join(", "));
         }
     }
 

@@ -17,9 +17,19 @@ pub struct ResolvedTarget {
 }
 
 impl ResolvedTarget {
-    /// Formats a `host:port:ip` argument suitable for `curl --resolve`.
+    /// Formats a `host:port:ip` argument suitable for `curl --resolve`,
+    /// bracketing IPv6 literal hosts and IPv6 target addresses.
     pub fn curl_resolve_arg(&self) -> String {
-        format!("{}:{}:{}", self.host, self.port, self.addr.ip())
+        let host = if self.host.contains(':') {
+            format!("[{}]", self.host)
+        } else {
+            self.host.clone()
+        };
+        let ip = match self.addr.ip() {
+            IpAddr::V4(v4) => v4.to_string(),
+            IpAddr::V6(v6) => format!("[{v6}]"),
+        };
+        format!("{host}:{}:{ip}", self.port)
     }
 }
 
@@ -152,10 +162,9 @@ fn is_blocked_ipv6(v6: Ipv6Addr, allow_loopback: bool) -> bool {
         return is_blocked_ipv4(v4, allow_loopback);
     }
 
-    // RFC 8215 Local-Use NAT64 prefix: 64:ff9b:1::/48
+    // RFC 8215 Local-Use NAT64 prefix: 64:ff9b:1::/48 is blocked unconditionally.
     if s0 == 0x0064 && s1 == 0xff9b && s2 == 0x0001 {
-        let v4 = ipv4_from_two_segments(s6, s7);
-        return is_blocked_ipv4(v4, allow_loopback);
+        return true;
     }
 
     // 2002::/16 (6to4 embedding IPv4 in segments 1..=2)
@@ -190,7 +199,7 @@ fn is_blocked_ipv6(v6: Ipv6Addr, allow_loopback: bool) -> bool {
 /// Returns `true` if `host` is a blocked cloud-metadata, internal, or loopback hostname.
 pub fn is_blocked_hostname(host: &str, allow_loopback: bool) -> bool {
     let trimmed = host.trim();
-    if trimmed.is_empty() {
+    if trimmed.is_empty() || !trimmed.is_ascii() {
         return true;
     }
     if trimmed
@@ -356,6 +365,11 @@ fn validate_host_chars(raw: &str) -> Result<String, SsrfError> {
     if raw.is_empty() {
         return Err(SsrfError::new("URL host is empty"));
     }
+    if !raw.is_ascii() {
+        return Err(SsrfError::new(
+            "URL host must contain only ASCII characters",
+        ));
+    }
     if raw
         .bytes()
         .any(|b| b == b'[' || b == b']' || b == b'%' || b <= 0x20 || b == 0x7f)
@@ -466,6 +480,8 @@ mod tests {
             ("64:ff9b::93.184.216.34", false, false),
             ("64:ff9b:1::169.254.169.254", true, true),
             ("64:ff9b:1::192.168.1.1", true, true),
+            ("64:ff9b:1:a9fe:a9:fe00:800:1", true, true),
+            ("64:ff9b:1::93.184.216.34", true, true),
             ("2606:4700:4700::1111", false, false),
         ];
         for (addr, exp_no_lb, exp_lb) in cases {
@@ -482,6 +498,9 @@ mod tests {
         assert!(validate_url_syntax("http://example.com/\r\nX: y").is_err());
         assert!(validate_url_syntax("http://example.com/ a").is_err());
         assert!(validate_url_syntax("http://evil.com\\@169.254.169.254").is_err());
+        assert!(validate_url_syntax("https://b\u{00fc}cher-pin.test/").is_err());
+        assert!(validate_and_resolve("https://b\u{00fc}cher-pin.test/", false).is_err());
+        assert!(is_blocked_hostname("b\u{00fc}cher-pin.test", true));
         let ok = validate_url_syntax("https://Example.COM:8443/v1?a=1#frag").unwrap();
         assert_eq!(
             ok,
@@ -500,5 +519,17 @@ mod tests {
         let target = validate_and_resolve("http://127.0.0.1:8080/health?x=1", true).unwrap();
         assert_eq!(target.curl_resolve_arg(), "127.0.0.1:8080:127.0.0.1");
         assert_eq!(target.path_and_query, "/health?x=1");
+
+        let v6_target = validate_and_resolve("http://[::1]:8080/health", true).unwrap();
+        assert_eq!(v6_target.curl_resolve_arg(), "[::1]:8080:[::1]");
+
+        let v6_named = ResolvedTarget {
+            scheme: "http".to_string(),
+            host: "localhost".to_string(),
+            port: 8080,
+            path_and_query: "/".to_string(),
+            addr: SocketAddr::new(IpAddr::V6(Ipv6Addr::LOCALHOST), 8080),
+        };
+        assert_eq!(v6_named.curl_resolve_arg(), "localhost:8080:[::1]");
     }
 }

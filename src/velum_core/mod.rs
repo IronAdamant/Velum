@@ -13,5 +13,6 @@ pub mod mcp;
 pub mod os_tools;
 pub mod privacy;
 pub mod ssrf;
+pub mod stamp;
 pub mod toml;
 pub mod unicode;
