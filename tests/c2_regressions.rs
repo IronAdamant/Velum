@@ -8,6 +8,8 @@ use std::sync::Mutex;
 use std::time::Duration;
 use std::{env, fs};
 
+#[cfg(windows)]
+use velum::velum_core::os_tools::{probe_binary, ToolLedgerState};
 use velum::velum_core::{
     crypto::id_hex,
     git_config::parse_core_autocrlf,
@@ -18,8 +20,8 @@ use velum::velum_core::{
         ToolAnnotations, ToolResult, ToolSpec, MAX_LINE_BYTES, OVERSIZED_ID_PREFIX_BYTES,
     },
     os_tools::{
-        probe_binary, resolve_command, resolve_trusted_git as os_resolve_trusted_git,
-        resolve_trusted_sibling, resolve_trusted_ssh_keygen, run_with_deadline, ToolLedgerState,
+        resolve_command, resolve_trusted_git as os_resolve_trusted_git, resolve_trusted_sibling,
+        resolve_trusted_ssh_keygen, run_with_deadline,
     },
 };
 
@@ -149,6 +151,7 @@ fn c2_e2e_1_autocrlf_parser_and_git_install_layouts() {
 
 #[test]
 fn c2_e2e_1_linked_worktree_commondir_and_reparse_refusal() {
+    #[cfg_attr(not(windows), allow(unused_mut))]
     let mut tmp = TempGuard::new("velum-c2-e2e1-wt");
     let git_root = tmp.0.join("Git");
     fs::create_dir_all(git_root.join("cmd")).unwrap();

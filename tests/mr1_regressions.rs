@@ -32,6 +32,7 @@ impl TempDirGuard {
         &self.root
     }
 
+    #[cfg_attr(not(windows), allow(dead_code))]
     fn register_junction(&mut self, p: PathBuf) {
         self.junctions.push(p);
     }
@@ -115,6 +116,7 @@ fn create_junction(link: &Path, target: &Path) -> bool {
 
 #[test]
 fn mr1_1_in_repo_symlink_and_junction_are_counted_as_skipped() {
+    #[cfg_attr(not(windows), allow(unused_mut))]
     let mut tmp = TempDirGuard::new("velum-mr1-sym");
     let repo = tmp.path().join("repo");
     init_git_repo(&repo);
@@ -236,6 +238,7 @@ fn mr1_2a_relative_and_junction_paths_to_filesystem_root_are_refused() {
     }
 
     // Directory junction (Windows) or symlink (Unix) pointing to filesystem root.
+    #[cfg_attr(not(windows), allow(unused_mut))]
     let mut tmp = TempDirGuard::new("velum-mr1-rootjunc");
     let link = tmp.path().join("junc_root");
     #[cfg(windows)]
