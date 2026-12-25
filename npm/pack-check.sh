@@ -103,7 +103,7 @@ mv "$work/node_modules/@iron_adamant/package" "$work/node_modules/@iron_adamant/
 
 launcher="$work/node_modules/@iron_adamant/velum/bin/velum.js"
 help="$(node "$launcher" --help)"
-[[ "$help" == *"zero-dependency Rust security & protocol foundation"* ]]
+[[ "$help" == *"zero-dependency Rust security and protocol foundation"* ]]
 
 ready="$(node "$launcher" ready --json)"
 [[ "$ready" == *'"ready":true'* ]]

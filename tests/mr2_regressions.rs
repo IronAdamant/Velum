@@ -181,6 +181,7 @@ fn mr2_s15_main_worktree_extensions_worktree_config() {
 
 #[test]
 fn mr2_s15_real_git_main_worktree_config_and_reparse_guards() {
+    #[cfg_attr(not(windows), allow(unused_mut))]
     let mut tmp = TempGuard::new("velum-mr2-real-git");
     let repo = tmp.0.join("repo");
     fs::create_dir_all(&repo).unwrap();
