@@ -145,8 +145,8 @@ fn invisible_chars_inside_closing_tags_do_not_bypass_either_fence() {
             "U+{cp:04X} ({name}) bypassed fence_stored_data: {sd_inner:?}"
         );
         assert!(
-            sd_inner.contains("stored\\-data"),
-            "U+{cp:04X} ({name}) was not escaped to stored\\-data: {sd_inner:?}"
+            sd_inner.contains("stored_data"),
+            "U+{cp:04X} ({name}) was not escaped to stored_data: {sd_inner:?}"
         );
 
         // 2. fence_untrusted_source must defang closing and role tags split by the code point.

@@ -700,3 +700,171 @@ fn chained_inner_keys_and_special_url_passwords_are_redacted() {
         assert_eq!(second.text, res.text, "must be idempotent for {input}");
     }
 }
+
+#[test]
+fn pass1_qa_regressions_vl1_vl2_vl3_vl5() {
+    // VL1: Unclosed PEM private key in single-line JSON must redact header + entire base64 body.
+    let vl1_cases = [
+        (
+            r#"{"log":"-----BEGIN RSA PRIVATE KEY-----\nMIIEpAIBAAKCAQEA1234567890abcdef\nMIIEpAIBAAKCAQEA9876543210fedcba"}"#,
+            r#"{"log":"[REDACTED:pem_private_key]"}"#,
+        ),
+        (
+            r#"["-----BEGIN RSA PRIVATE KEY-----\nMIIEpAIBAAKCAQEA1111","-----BEGIN EC PRIVATE KEY-----\nMIIEpAIBAAKCAQEA2222"]"#,
+            r#"["[REDACTED:pem_private_key]","[REDACTED:pem_private_key]"]"#,
+        ),
+        (
+            "\"-----BEGIN RSA PRIVATE KEY-----\nMIIEpAIBAAKCAQEA1234567890abcdef\nMIIEpAIBAAKCAQEA9876543210fedcba\"",
+            "\"[REDACTED:pem_private_key]\"",
+        ),
+    ];
+    for (input, expected) in vl1_cases {
+        let res = redact(input, PrivacyMode::Redact).expect("redact vl1");
+        assert_eq!(res.text, expected, "VL1 failed for {input}");
+        assert!(
+            !res.text.contains("MIIEp"),
+            "base64 key leaked: {}",
+            res.text
+        );
+        let second = redact(&res.text, PrivacyMode::Redact).expect("vl1 idempotent");
+        assert_eq!(second.text, res.text);
+    }
+
+    // VL2: High-entropy secrets wrapped in <...>, ${...}, {{...}} must be rejected,
+    // while genuine placeholders and env var names remain clean.
+    let vl2_secrets = [
+        r#"password = "<Xk9mP2vQ8nL4rT7y>""#,
+        r#"password = "${Tr0ub4dor&3!RealSecret}""#,
+        r#"password = "{{Tr0ub4dor&3!RealSecret}}""#,
+        r#"password = "${Xk9mP2vQ8nL4rT7y}""#,
+        r#"password = "{{Xk9mP2vQ8nL4rT7y}}""#,
+        r#"password = <Xk9mP2vQ8nL4rT7y>"#,
+        r#"https://admin:${Xk9mP2vQ8nL4rT7y}@db.prod.internal/app"#,
+    ];
+    for input in vl2_secrets {
+        let res = redact(input, PrivacyMode::Strict).expect("redact vl2");
+        assert!(res.rejected, "VL2 must reject wrapped secret: {input}");
+        assert!(
+            !res.findings.is_empty(),
+            "VL2 must report findings for {input}"
+        );
+        let second = redact(&res.text, PrivacyMode::Redact).expect("vl2 idempotent");
+        assert_eq!(second.text, res.text);
+    }
+    let vl2_benign = [
+        r#"password = "<redacted>""#,
+        r#"password = "<DB_PASSWORD>""#,
+        r#"api_key = "<your-api-key>""#,
+        r#"db_pass = "${DATABASE_PASSWORD}""#,
+        r#"secret = "{{ vault_jwt_secret }}""#,
+        r#"secret = "{{ secrets.DB_PASS }}""#,
+        r#"api_key = $OPENAI_API_KEY"#,
+        r#"token = "%AUTH_TOKEN%""#,
+    ];
+    for input in vl2_benign {
+        let res = redact(input, PrivacyMode::Strict).expect("redact vl2 benign");
+        assert!(
+            !res.rejected,
+            "VL2 benign placeholder must stay clean: {input} -> {:?}",
+            res.findings
+        );
+        assert_eq!(res.text, input);
+    }
+
+    // VL3: RFC 3986 sub-delims `(`, `)`, `;`, `,` in URL passwords + additional URL schemes.
+    let vl3_cases = [
+        (
+            "postgres://admin:S3cr3t(1)Pass!@db.prod.internal:5432/app",
+            "postgres://[REDACTED:url_credentials]@db.prod.internal:5432/app",
+        ),
+        (
+            "https://admin:S3cr3t;Pass123!@api.prod.internal/v1",
+            "https://[REDACTED:url_credentials]@api.prod.internal/v1",
+        ),
+        (
+            "https://admin:S3cr3t,Pass123!@api.prod.internal/v1",
+            "https://[REDACTED:url_credentials]@api.prod.internal/v1",
+        ),
+        (
+            "(https://admin:S3cr3t(1)Pass!@db.prod.internal)",
+            "(https://[REDACTED:url_credentials]@db.prod.internal)",
+        ),
+        (
+            "ftp://deploy:FtpPass99!@files.example.internal/pub",
+            "ftp://[REDACTED:url_credentials]@files.example.internal/pub",
+        ),
+        (
+            "sftp://deploy:SftpPass99!@files.example.internal/pub",
+            "sftp://[REDACTED:url_credentials]@files.example.internal/pub",
+        ),
+        (
+            "wss://svc:WsToken99!@stream.example.internal/live",
+            "wss://[REDACTED:url_credentials]@stream.example.internal/live",
+        ),
+        (
+            "smtp://mailer:SmtpPass99!@mail.example.internal:587",
+            "smtp://[REDACTED:url_credentials]@mail.example.internal:587",
+        ),
+        (
+            "ldap://cnadmin:LdapPass99!@dir.example.internal:389",
+            "ldap://[REDACTED:url_credentials]@dir.example.internal:389",
+        ),
+        // Passwords containing BOTH `@` and RFC 3986 sub-delims `,` / `;` / `)` / `.`
+        (
+            "sftp://alice:MyP@ss,123@files.internal/pub",
+            "sftp://[REDACTED:url_credentials]@files.internal/pub",
+        ),
+        (
+            "https://admin:P@ss;123@api.prod.internal/v1",
+            "https://[REDACTED:url_credentials]@api.prod.internal/v1",
+        ),
+        (
+            "postgres://admin:P@ss,123@db.prod.internal:5432/app",
+            "postgres://[REDACTED:url_credentials]@db.prod.internal:5432/app",
+        ),
+        (
+            "https://admin:P@ss)123@api.prod.internal/v1",
+            "https://[REDACTED:url_credentials]@api.prod.internal/v1",
+        ),
+        (
+            "https://admin:P@ss.1,23@api.prod.internal/v1",
+            "https://[REDACTED:url_credentials]@api.prod.internal/v1",
+        ),
+        // Adjacent URLs separated by `,` without whitespace keep separate redactions
+        (
+            "https://admin:S3cr3tPass!@db,https://u:S3cr3t2!@api.internal/v1",
+            "https://[REDACTED:url_credentials]@db,https://[REDACTED:url_credentials]@api.internal/v1",
+        ),
+        (
+            "(https://admin:S3cr3t(1)Pass!@db)",
+            "(https://[REDACTED:url_credentials]@db)",
+        ),
+    ];
+    for (input, expected) in vl3_cases {
+        let res = redact(input, PrivacyMode::Strict).expect("redact vl3");
+        assert!(res.rejected, "VL3 must reject URL creds: {input}");
+        assert_eq!(res.text, expected, "VL3 mismatch for {input}");
+        let second = redact(&res.text, PrivacyMode::Redact).expect("vl3 idempotent");
+        assert_eq!(second.text, res.text);
+    }
+
+    // VL5: Hyphenated PEM labels (`RSA-PSS PRIVATE KEY`) + OpenAI `sk-admin-` / `sk-None-`.
+    let rsa_pss = [
+        "-----BEGIN RSA-PSS ",
+        "PRIVATE KEY-----\nMIIEpAIBAAKCAQEA1234567890abcdef\n-----END RSA-PSS ",
+        "PRIVATE KEY-----",
+    ]
+    .concat();
+    let pss_res = redact(&rsa_pss, PrivacyMode::Strict).expect("redact rsa-pss");
+    assert!(pss_res.rejected);
+    assert_eq!(pss_res.text, "[REDACTED:pem_private_key]");
+
+    for openai in [
+        "sk-admin-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789",
+        "sk-None-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789",
+    ] {
+        let res = redact(openai, PrivacyMode::Strict).expect("redact openai");
+        assert!(res.rejected, "VL5 must reject {openai}");
+        assert_eq!(res.text, "[REDACTED:openai_key]");
+    }
+}

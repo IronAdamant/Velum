@@ -499,3 +499,24 @@ y = 2
         Some(2)
     );
 }
+
+#[test]
+fn toml_parses_leading_utf8_bom() {
+    let cargo_bom = "\u{FEFF}[package]\nname = \"demo\"\nversion = \"0.1.0\"\n";
+    let parsed = parse_toml(cargo_bom).expect("BOM-prefixed Cargo.toml must parse");
+    assert_eq!(
+        get_path(&parsed, "package.name").and_then(TomlValue::as_str),
+        Some("demo")
+    );
+    assert_eq!(
+        get_path(&parsed, "package.version").and_then(TomlValue::as_str),
+        Some("0.1.0")
+    );
+
+    let scalar_bom = "\u{FEFF}key = \"value\"\n";
+    let scalar = parse_toml(scalar_bom).expect("BOM-prefixed key=val must parse");
+    assert_eq!(scalar.get("key").and_then(TomlValue::as_str), Some("value"));
+
+    let empty_bom = parse_toml("\u{FEFF}").expect("bare BOM parses as empty table");
+    assert!(empty_bom.as_table().unwrap().is_empty());
+}

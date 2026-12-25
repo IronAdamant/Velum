@@ -19,12 +19,16 @@ pub const CORE_LEDGER_TEXT: &str = include_str!("../conformance/core-stamps.txt"
 /// Compiled-in snapshot of the released `src/velum_core/*.rs` files.
 #[rustfmt::skip]
 pub const COMPILED_CORE_FILES: &[(&str, &[u8])] = &[
+    ("compact.rs", include_bytes!("velum_core/compact.rs")),
     ("crypto.rs", include_bytes!("velum_core/crypto.rs")),
     ("deflate.rs", include_bytes!("velum_core/deflate.rs")),
     ("deflate_ooxml.rs", include_bytes!("velum_core/deflate_ooxml.rs")),
     ("deflate_pdf.rs", include_bytes!("velum_core/deflate_pdf.rs")),
     ("deflate_zip.rs", include_bytes!("velum_core/deflate_zip.rs")),
     ("fence.rs", include_bytes!("velum_core/fence.rs")),
+    ("git_config.rs", include_bytes!("velum_core/git_config.rs")),
+    ("git_union.rs", include_bytes!("velum_core/git_union.rs")),
+    ("health.rs", include_bytes!("velum_core/health.rs")),
     ("http.rs", include_bytes!("velum_core/http.rs")),
     ("http_parse.rs", include_bytes!("velum_core/http_parse.rs")),
     ("json.rs", include_bytes!("velum_core/json.rs")),
@@ -33,6 +37,7 @@ pub const COMPILED_CORE_FILES: &[(&str, &[u8])] = &[
     ("mcp_dispatch.rs", include_bytes!("velum_core/mcp_dispatch.rs")),
     ("mod.rs", include_bytes!("velum_core/mod.rs")),
     ("os_tools.rs", include_bytes!("velum_core/os_tools.rs")),
+    ("os_tools_resolve.rs", include_bytes!("velum_core/os_tools_resolve.rs")),
     ("privacy.rs", include_bytes!("velum_core/privacy.rs")),
     ("privacy_context.rs", include_bytes!("velum_core/privacy_context.rs")),
     ("privacy_context_eval.rs", include_bytes!("velum_core/privacy_context_eval.rs")),
@@ -43,6 +48,7 @@ pub const COMPILED_CORE_FILES: &[(&str, &[u8])] = &[
     ("privacy_tokens_more.rs", include_bytes!("velum_core/privacy_tokens_more.rs")),
     ("privacy_tokens_prefixes.rs", include_bytes!("velum_core/privacy_tokens_prefixes.rs")),
     ("privacy_tokens_urls.rs", include_bytes!("velum_core/privacy_tokens_urls.rs")),
+    ("root.rs", include_bytes!("velum_core/root.rs")),
     ("ssrf.rs", include_bytes!("velum_core/ssrf.rs")),
     ("stamp.rs", include_bytes!("velum_core/stamp.rs")),
     ("toml.rs", include_bytes!("velum_core/toml.rs")),

@@ -10,8 +10,9 @@ use std::time::{Duration, Instant};
 
 use velum::cli;
 use velum::embed::{check_embedded_dir, compiled_core_stamp};
-use velum::ready::ready_json;
+use velum::ready::{ready_envelope, ready_json};
 use velum::velum_core::crypto::{id_hex, sha256_hex};
+use velum::velum_core::health::ReadyEnvelope;
 use velum::velum_core::http::{
     check_host_header, generate_csp_nonce, AuthConfig, AuthLevel, HttpRequest, HttpResponse,
     HttpServer, ServerConfig,
@@ -76,6 +77,17 @@ fn ssrf_blocks_ipv4_ipv6_nat64_and_metadata() {
         "64:ff9b:1::",
         "2001:db8::1",
         "2002:a9fe:a9fe::1",
+        // VL4: RFC 4380 Teredo (127.0.0.1 and 169.254.169.254), Discard-Only, Benchmarking, ORCHID, RFC 9637 Doc
+        "2001::53aa:64c:0:0:80ff:fffe",
+        "2001::53aa:64c:0:0:5601:5601",
+        "100::1",
+        "2001:2::1",
+        "2001:10::1",
+        "2001:1f:ffff::1",
+        "2001:20::1",
+        "2001:2f:ffff::1",
+        "3fff::1",
+        "3fff:0fff::1",
     ];
     for raw in always_blocked_ips {
         let ip: IpAddr = raw.parse().unwrap();
@@ -107,6 +119,7 @@ fn ssrf_blocks_ipv4_ipv6_nat64_and_metadata() {
         "100.128.0.1",
         "172.15.255.255",
         "172.32.0.1",
+        "2001:4860:4860::8888",
         "2606:4700:4700::1111",
         "::ffff:93.184.216.34",
         "64:ff9b::93.184.216.34",
@@ -793,7 +806,7 @@ fn os_tools_probe_ledger_and_deadline() {
             "cmd",
             &[
                 "/C",
-                "powershell -NoProfile -NonInteractive -Command \"Start-Sleep -Seconds 5\"",
+                "powershell -NoProfile -NonInteractive -Command Start-Sleep 5",
             ],
             None,
             Duration::from_millis(250),
@@ -868,7 +881,7 @@ fn os_tools_probe_ledger_and_deadline() {
 
 #[test]
 fn cli_ready_core_stamp_and_embed_check() {
-    // 1. `velum ready --json`
+    // 1. `velum ready --json` emits canonical ReadyEnvelope fields + store
     let mut out = Vec::new();
     let mut err = Vec::new();
     let code = cli::run(
@@ -880,6 +893,25 @@ fn cli_ready_core_stamp_and_embed_check() {
     assert_eq!(code, 0);
     let ready_val = JsonValue::parse(std::str::from_utf8(&out).unwrap().trim()).unwrap();
     assert_eq!(ready_val, ready_json());
+    let env = ReadyEnvelope::from_json(&ready_val).expect("valid ReadyEnvelope");
+    assert_eq!(env, ready_envelope());
+    assert!(env.is_consistent());
+    for required_key in [
+        "tool",
+        "version",
+        "ready",
+        "health",
+        "state",
+        "summary",
+        "fix",
+        "behind_commits",
+        "analysed_at",
+    ] {
+        assert!(
+            ready_val.get(required_key).is_some(),
+            "velum ready --json missing canonical field '{required_key}': {ready_val:?}"
+        );
+    }
     assert_eq!(
         ready_val.get("ready").and_then(JsonValue::as_bool),
         Some(true)
@@ -887,6 +919,14 @@ fn cli_ready_core_stamp_and_embed_check() {
     assert_eq!(
         ready_val.get("tool").and_then(JsonValue::as_str),
         Some("velum")
+    );
+    assert_eq!(
+        ready_val.get("health").and_then(JsonValue::as_str),
+        Some("READY")
+    );
+    assert_eq!(
+        ready_val.get("state").and_then(JsonValue::as_str),
+        Some("ready")
     );
     assert_eq!(
         ready_val.get("store").and_then(JsonValue::as_str),
@@ -962,21 +1002,36 @@ fn cli_ready_core_stamp_and_embed_check() {
 
     let _ = fs::remove_dir_all(&tmp_dir);
 
-    // 4. `velum ssrf-check`
-    out.clear();
-    err.clear();
-    assert_eq!(
-        cli::run(
-            &[
-                "ssrf-check".to_string(),
-                "http://169.254.169.254/latest/meta-data/".to_string()
-            ],
-            &b""[..],
-            &mut out,
-            &mut err
-        ),
-        1
-    );
+    // 4. `velum ssrf-check` (including VL4 Teredo & reserved IPv6 prefixes)
+    for blocked_url in [
+        "http://169.254.169.254/latest/meta-data/",
+        "http://[2001::53aa:64c:0:0:80ff:fffe]/",
+        "http://[2001::53aa:64c:0:0:5601:5601]/",
+        "http://[100::1]/",
+        "http://[2001:2::1]/",
+        "http://[2001:10::1]/",
+        "http://[2001:20::1]/",
+        "http://[3fff::1]/",
+    ] {
+        out.clear();
+        err.clear();
+        assert_eq!(
+            cli::run(
+                &[
+                    "ssrf-check".to_string(),
+                    "--json".to_string(),
+                    blocked_url.to_string(),
+                ],
+                &b""[..],
+                &mut out,
+                &mut err
+            ),
+            1,
+            "ssrf-check must block {blocked_url}"
+        );
+        let j = JsonValue::parse(std::str::from_utf8(&out).unwrap().trim()).unwrap();
+        assert_eq!(j.get("allowed").and_then(JsonValue::as_bool), Some(false));
+    }
     out.clear();
     err.clear();
     assert_eq!(
@@ -992,4 +1047,28 @@ fn cli_ready_core_stamp_and_embed_check() {
         ),
         0
     );
+
+    // 5. `run_with_deadline` with u64::MAX timeout caps safely without panicking (#133).
+    #[cfg(windows)]
+    let ok_max = run_with_deadline(
+        "cmd",
+        &["/C", "echo ok"],
+        None,
+        Duration::from_secs(u64::MAX),
+        1024,
+        &[],
+    )
+    .expect("u64::MAX timeout must not panic");
+    #[cfg(unix)]
+    let ok_max = run_with_deadline(
+        "sh",
+        &["-c", "printf ok"],
+        None,
+        Duration::from_secs(u64::MAX),
+        1024,
+        &[],
+    )
+    .expect("u64::MAX timeout must not panic");
+    assert_eq!(ok_max.exit_code, 0);
+    assert!(!ok_max.timed_out);
 }

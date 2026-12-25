@@ -2,12 +2,12 @@
 # `publish` stays false until the crate name is checked on crates.io.
 [package]
 name = "velum"
-version = "0.2.0"
+version = "0.3.6"
 edition = "2021"
 rust-version = "1.83"
 license = "MIT"
 publish = false
-description = "Zero-dependency std-only Rust core: order-preserving JSON, TOML, crypto, Unicode NFKC, DEFLATE/ZIP/PDF, ReDoS-proof privacy DFA, prompt fencing, HTTP/1.1, SSRF, JSON-RPC 2.0 MCP, and safe OS-tool runner."
+description = "Zero-dependency std-only Rust core: order-preserving JSON, TOML, crypto, canonical stamps, Unicode NFKC, DEFLATE/ZIP/PDF, ReDoS-proof privacy DFA, prompt fencing, HTTP/1.1, SSRF, JSON-RPC 2.0 MCP, safe OS-tool runner, git-root guard, Law G4 git-union denominator, 5-state health envelope, and compact output shaper."
 readme = "README.md"
 repository = "https://github.com/IronAdamant/Velum"
 autobins = false

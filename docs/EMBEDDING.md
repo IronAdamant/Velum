@@ -25,6 +25,12 @@ Common subsets:
 - **Prompt fencing + invisible-character stripping** (also needs `crypto.rs` and the `unicode*.rs` modules):
   - Copy: `crypto.rs`, `unicode.rs` (plus any `unicode_*.rs` split modules), `fence.rs`
   - `src/velum/mod.rs`: declare each copied module.
+- **Git-root & `$HOME` guard only** (zero core dependencies):
+  - Copy: `root.rs`
+  - `src/velum/mod.rs`: `pub mod root;`
+- **Suite v0.3.x shared conventions (`root` + `git_config` + `git_union` + `health` + `compact`)**:
+  - Copy: `root.rs`, `git_config.rs`, `git_union.rs`, `health.rs`, `compact.rs`, `json.rs`, `json_parse.rs`
+  - `src/velum/mod.rs`: declare all seven copied modules.
 
 `velum embed-check <DIR>` checks both full and subset copies:
 
@@ -47,7 +53,7 @@ The combined stamp sorts filenames ascending by UTF-8 byte order, normalises CRL
 When cutting a Velum release, generate the ledger block with one command:
 
 ```sh
-velum core-stamp --ledger --release 0.2.0
+velum core-stamp --ledger --release 0.3.0
 ```
 
 ## 3. Pin and Test the Copy in Your Crate (`tests/velum_copy.rs`)

@@ -535,5 +535,22 @@ mod tests {
             "//! Subset copy\n#![forbid(unsafe_code)]\n#[cfg(unix)]\npub mod crypto;\n/// Stamps\npub mod stamp;\n",
             &present
         ));
+
+        let v03_present: BTreeSet<String> = [
+            "compact.rs",
+            "git_union.rs",
+            "health.rs",
+            "json.rs",
+            "json_parse.rs",
+            "mod.rs",
+            "root.rs",
+        ]
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+        assert!(is_valid_subset_mod_rs(
+            "pub mod compact;\npub mod git_union;\npub mod health;\npub mod json;\npub mod json_parse;\npub mod root;\n",
+            &v03_present
+        ));
     }
 }

@@ -11,6 +11,7 @@ use crate::ready::{ready_json, ready_text};
 use crate::velum_core::crypto::sha256_hex;
 use crate::velum_core::json::JsonValue;
 use crate::velum_core::privacy::{redact, PrivacyMode};
+use crate::velum_core::root::is_windows_device_path;
 use crate::velum_core::ssrf::validate_and_resolve;
 use crate::velum_core::unicode::tombstone_hash;
 
@@ -111,7 +112,12 @@ fn read_input_bytes<R: Read>(path_arg: Option<&str>, mut stdin: R) -> Result<Vec
                 .map_err(|e| format!("failed to read stdin: {e}"))?;
             Ok(buf)
         }
-        Some(path) => fs::read(path).map_err(|e| format!("failed to read '{path}': {e}")),
+        Some(path) => {
+            if is_windows_device_path(path) {
+                return Err(format!("refusing Windows device path '{path}'"));
+            }
+            fs::read(path).map_err(|e| format!("failed to read '{path}': {e}"))
+        }
     }
 }
 

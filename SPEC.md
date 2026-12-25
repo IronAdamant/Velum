@@ -100,7 +100,22 @@ A Velum core directory stamp deterministically fingerprints `*.rs` files directl
 - Error classes: `InvalidParams` (`-32602`), `NotFound` (`-32004`), `Conflict` (`-32009`), `PolicyDenied` (`-32003`), `Internal` (`-32603`).
 - Panic isolation: every tool/resource dispatch runs inside `catch_unwind`.
 
-## 9. CLI Interface (`cli.rs`, `cli_help.rs`)
+## 9. Shared v0.3.0 Suite Primitives (`root.rs`, `git_union.rs`, `health.rs`, `compact.rs`)
+
+- **Dynamic Git-Root & `$HOME` Guard (`root.rs`, zero sibling dependencies):**
+  - Strips Windows `\\?\` / `//?/` verbatim prefixes safely (`\\?\UNC\...` -> `\\...`, `\\?\C:\...` -> `C:\...`), sanitises NTFS trailing dots/spaces and `:stream` Alternate Data Streams (`sanitize_ntfs_path`, `has_ntfs_ads`), and normalises path separators (`normalize_separators`).
+  - Hard-refuses `$HOME` (`USERPROFILE`, `HOME`, `HOMEDRIVE+HOMEPATH`, `<drive>:\Users\<user>`, `/Users/<user>`, `/home/<user>`, `/root`) and filesystem roots (`/`, `<drive>:\`, UNC share roots) unless `allow_home_root: true` is passed.
+  - Discovers the nearest enclosing `.git` directory or linked worktree `gitdir:` file (`discover_git_root`) and selects the deepest valid git repo across `cwd` + `workspace_paths` while skipping `$HOME` and filesystem roots (`select_workspace_root`).
+- **Law G4 File-Union Denominator (`git_union.rs`, depends on `super::json` and `super::root`):**
+  - Runs `git --no-optional-locks ls-files --cached --others --exclude-standard -z` minus `--deleted -z` with `GIT_OPTIONAL_LOCKS=0`, `GIT_TERMINAL_PROMPT=0`, cleared `GIT_DIR`/`GIT_WORK_TREE`/`GIT_INDEX_FILE`, and `Stdio::null()`.
+  - Deduplicates, sorts, normalises separators to `/`, verifies regular files with zero symlink/junction escape outside canonical repo root, preserves C/C++ headers (`.h`, `.hh`, `.hpp`, `.hxx`, `.inl`, `.ipp`), never exempts executable `tests/**` or `gates/**`, and emits fail-closed `DenominatorAccounting` (`scanned_file_count`, `skipped_file_count`, `skipped_rule_count`, `subprocess_exit_code`).
+- **5-State Health & Readiness Envelope (`health.rs`, depends on `super::json`):**
+  - Defines `HealthState`: `UNINDEXED | INDEXING | READY_EMPTY | READY | ERROR`, strictly distinct from verification `ToolLedgerState` (`PASS | FAIL | NOT_INSTALLED | UNSUPPORTED_ENV | NOT_RUN`) and rejecting ledger tokens in `parse` / `FromStr`.
+  - Serialises and parses standard `ReadyEnvelope` (`tool`, `version`, `ready`, `health`, `state`, `summary`, `fix`, `behind_commits`, `analysed_at`) plus structured non-error `indexing_progress_json`.
+- **Compact-By-Default Output Shaper (`compact.rs`, depends on `super::json`):**
+  - Enforces `<= 2048` byte default payloads (configurable `max_bytes`), `verbose: bool` pass-through opt-in, Rust 1.83 UTF-8-safe `floor_char_boundary` / `truncate_utf8`, and explicit `truncated_count` + `verbose_hint` metadata across `shape_text`, `shape_json_items`, and `shape_json_object`.
+
+## 10. CLI Interface (`cli.rs`, `cli_help.rs`)
 
 ```text
 velum ready [--json]

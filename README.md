@@ -56,6 +56,10 @@ Velum is the zero-dependency, pure-`std` Rust security, hashing, stamping, parsi
 | `ssrf.rs` | URL syntax validation (rejecting non-ASCII hosts and embedded credentials), IPv4/IPv6 CIDR blocking (RFC 1918, CGNAT, link-local, metadata `169.254.169.254`, ULA, IPv4-mapped `::ffff:*`, RFC 6052 `64:ff9b::/96`, RFC 8215 `64:ff9b:1::/48`, 6to4), metadata hostname blocking, and single-resolution DNS pinning (`ResolvedTarget::curl_resolve_arg`, bracketing IPv6 hosts and addresses). |
 | `mcp.rs`, `mcp_dispatch.rs` | Newline-delimited JSON-RPC 2.0 stdio MCP server engine (`serve_stdio`, `serve_io`, `handle_jsonrpc_line`) supporting protocol versions `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05`; `MAX_LINE_BYTES = 4 MiB`, `Access::ReadOnly` filtering & denial, automatic `<stored-data>` fencing, and `catch_unwind` panic isolation. |
 | `os_tools.rs` | 5-state `ToolLedgerState` (`Pass`, `Fail`, `NotInstalled`, `UnsupportedEnv`, `NotRun`), `probe_binary`, and bounded-deadline subprocess runner (`run_with_deadline`) with cleared environment, deadline-bounded pipe draining on all exit paths, process-group `SIGKILL` on Unix, and bounded `taskkill /F /T` + `Child::kill()` on Windows (in restricted Windows sandboxes where `taskkill` is blocked or after an early parent exit, the direct child is terminated and the call returns on time, though detached grandchildren may outlive the timeout). |
+| `root.rs` | Dynamic nearest `.git` root discovery (handling `.git` directories and linked worktree `gitdir:` files), Windows `\\?\` / `//?/` verbatim stripping, NTFS trailing dot/space and Alternate Data Stream sanitisation, hard-refusal of `$HOME` (`USERPROFILE`, `HOME`, `C:\Users\*`, `/Users/*`, `/home/*`, `/root`) and filesystem roots (`/`, `C:\`, UNC share roots) unless `allow_home_root: true`, plus `select_workspace_root` picking the deepest valid git repo while skipping `$HOME` and roots. Zero sibling dependencies. |
+| `git_union.rs` | Law G4 exact working-tree file denominator (`git --no-optional-locks ls-files --cached --others --exclude-standard -z` minus `--deleted -z` with `GIT_OPTIONAL_LOCKS=0`, `GIT_TERMINAL_PROMPT=0`, `Stdio::null()`), sorted/deduped, `/`-normalised, regular-file no-symlink-escape verified, preserving C/C++ headers (`.h/.hh/.hpp/.hxx/.inl/.ipp`) and never exempting executable `tests/**` or `gates/**`, plus fail-closed `DenominatorAccounting` (`scanned_file_count`, `skipped_file_count`, `skipped_rule_count`, `subprocess_exit_code`). Depends on `super::json` and `super::root`. |
+| `health.rs` | Unambiguous 5-state store/index `HealthState` (`UNINDEXED \| INDEXING \| READY_EMPTY \| READY \| ERROR`) strictly distinct from verification `ToolLedgerState`, plus standard `ReadyEnvelope` JSON serialiser/parser (`tool`, `version`, `ready`, `health`, `state`, `summary`, `fix`, `behind_commits`, `analysed_at`) and non-error `indexing_progress_json`. Depends only on `super::json`. |
+| `compact.rs` | Compact-by-default response shaper (`DEFAULT_MAX_BYTES = 2048` or configurable `max_bytes`, `verbose: bool` opt-in, explicit `truncated_count` and `verbose_hint` metadata, Rust 1.83 UTF-8-safe `floor_char_boundary` / `truncate_utf8`, `shape_text`, `shape_json_items`, `shape_json_object`). Depends only on `super::json`. |
 
 ### CLI Quickstart
 
@@ -73,7 +77,7 @@ printf 'Legacy Secret Value' | velum hash --tombstone
 
 # Print compiled-in core stamp, JSON detail, or conformance ledger lines
 velum core-stamp --json
-velum core-stamp --ledger --release 0.2.0
+velum core-stamp --ledger --release 0.3.0
 
 # Verify a full or subset embedded copy inside any sibling repo
 velum embed-check ../Mnema/src/velum --json

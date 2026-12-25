@@ -15,7 +15,7 @@ use velum::velum_core::crypto::id_hex;
 use velum::velum_core::json::JsonValue;
 
 #[test]
-fn core_files_match_conformance_ledger_and_preserve_0_1_0() {
+fn core_files_match_conformance_ledger_and_preserve_history() {
     let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
     let ledger_path = manifest_dir.join("conformance/core-stamps.txt");
     let ledger_text = fs::read_to_string(&ledger_path).expect("read conformance/core-stamps.txt");
@@ -31,6 +31,48 @@ fn core_files_match_conformance_ledger_and_preserve_0_1_0() {
             && r.combined_sha256
                 == "4cd19e258ff4f44440be2073f1c88e53e89a7644d1610590716f32e80b831aae"),
         "0.1.0 combined stamp must stay in conformance/core-stamps.txt"
+    );
+    assert!(
+        releases.iter().any(|r| r.release == "0.2.0"
+            && r.combined_sha256
+                == "352250cb82fbb047a5ade911cf73ff6a960dd879fd8d386ddd45530fc0599aa8"),
+        "0.2.0 combined stamp must stay in conformance/core-stamps.txt"
+    );
+    assert!(
+        releases.iter().any(|r| r.release == "0.3.0"
+            && r.combined_sha256
+                == "0372a1dd35fc7636a91f78fff1ed87e49995e7f84e1f61e269d668112cef0f61"),
+        "0.3.0 combined stamp must stay in conformance/core-stamps.txt"
+    );
+    assert!(
+        releases.iter().any(|r| r.release == "0.3.1"
+            && r.combined_sha256
+                == "57a963339905385cf60c309ac8cb78658b7616b7dd707e7688bb6998c0c60884"),
+        "0.3.1 combined stamp must stay in conformance/core-stamps.txt"
+    );
+    assert!(
+        releases.iter().any(|r| r.release == "0.3.2"
+            && r.combined_sha256
+                == "f4ba6d6991d5fd3c5dfd03c58eadefc1dbe36ba3501f7331febb59a34f9cc82a"),
+        "0.3.2 combined stamp must stay in conformance/core-stamps.txt"
+    );
+    assert!(
+        releases.iter().any(|r| r.release == "0.3.3"
+            && r.combined_sha256
+                == "3e027c8e87e9caad14e156edaa6f2f470a9f35d603499c5d41481748ba1df4a7"),
+        "0.3.3 combined stamp must stay in conformance/core-stamps.txt"
+    );
+    assert!(
+        releases.iter().any(|r| r.release == "0.3.4"
+            && r.combined_sha256
+                == "9d050961c80b5cee0ff9c37189ae74aa6f7b52d2edee09a1914b59099a01a73c"),
+        "0.3.4 combined stamp must stay in conformance/core-stamps.txt"
+    );
+    assert!(
+        releases.iter().any(|r| r.release == "0.3.5"
+            && r.combined_sha256
+                == "07557f3db76bd8a1350d23b5189cfbb3136a6f2e07a838efa382ddf31ba08db1"),
+        "0.3.5 combined stamp must stay in conformance/core-stamps.txt"
     );
 
     // On-disk src/velum_core/ must match compiled snapshot AND latest ledger entry.
@@ -163,6 +205,64 @@ fn subset_embedding_validates_hashes_deps_and_mod_rs() {
     assert!(!mod_report.matched);
     assert!(mod_report.modified.iter().any(|f| f == "crypto.rs"));
 
+    // 5. v0.3.0 subset copies: root.rs alone, health+compact+git_union with deps,
+    // and missing dependency detection when git_union.rs omits root.rs.
+    let root_only = root.join("root_only");
+    fs::create_dir_all(&root_only).unwrap();
+    fs::copy(core_dir.join("root.rs"), root_only.join("root.rs")).unwrap();
+    fs::write(root_only.join("mod.rs"), "pub mod root;\n").unwrap();
+    let root_rep = check_embedded_dir(&root_only).unwrap();
+    assert!(
+        root_rep.matched,
+        "root.rs standalone subset must pass: {root_rep:?}"
+    );
+    assert_eq!(root_rep.copy_kind.as_deref(), Some("subset"));
+    assert_eq!(root_rep.release.as_deref(), Some("0.3.6"));
+
+    let v03_subset = root.join("v03_subset");
+    fs::create_dir_all(&v03_subset).unwrap();
+    for f in [
+        "root.rs",
+        "git_config.rs",
+        "git_union.rs",
+        "health.rs",
+        "compact.rs",
+        "json.rs",
+        "json_parse.rs",
+    ] {
+        fs::copy(core_dir.join(f), v03_subset.join(f)).unwrap();
+    }
+    fs::write(
+        v03_subset.join("mod.rs"),
+        "pub mod compact;\npub mod git_config;\npub mod git_union;\npub mod health;\npub mod json;\npub mod json_parse;\npub mod root;\n",
+    )
+    .unwrap();
+    let v03_rep = check_embedded_dir(&v03_subset).unwrap();
+    assert!(
+        v03_rep.matched,
+        "v0.3.6 subset with deps must pass: {v03_rep:?}"
+    );
+    assert_eq!(v03_rep.copy_kind.as_deref(), Some("subset"));
+    assert_eq!(v03_rep.release.as_deref(), Some("0.3.6"));
+
+    // Removing root.rs breaks git_union.rs sibling dependency check.
+    fs::remove_file(v03_subset.join("root.rs")).unwrap();
+    fs::write(
+        v03_subset.join("mod.rs"),
+        "pub mod compact;\npub mod git_config;\npub mod git_union;\npub mod health;\npub mod json;\npub mod json_parse;\n",
+    )
+    .unwrap();
+    let missing_root = check_embedded_dir(&v03_subset).unwrap();
+    assert!(!missing_root.matched);
+    assert!(
+        missing_root
+            .missing_deps
+            .iter()
+            .any(|d| d.contains("root.rs") && d.contains("git_union.rs")),
+        "missing_deps must name root.rs and git_union.rs: {:?}",
+        missing_root.missing_deps
+    );
+
     let _ = fs::remove_dir_all(&root);
 }
 
@@ -175,7 +275,7 @@ fn cli_core_stamp_ledger_roundtrips() {
             "core-stamp".into(),
             "--ledger".into(),
             "--release".into(),
-            "0.2.0".into(),
+            "0.3.0".into(),
         ],
         &b""[..],
         &mut out,
@@ -183,11 +283,11 @@ fn cli_core_stamp_ledger_roundtrips() {
     );
     assert_eq!(code, 0, "stderr={}", String::from_utf8_lossy(&err));
     let text = String::from_utf8(out).unwrap();
-    let expected = format_ledger_block("0.2.0", &compiled_core_stamp());
+    let expected = format_ledger_block("0.3.0", &compiled_core_stamp());
     assert_eq!(text, expected);
     let parsed = parse_ledger(&text).expect("ledger output must parse");
     assert_eq!(parsed.len(), 1);
-    assert_eq!(parsed[0].release, "0.2.0");
+    assert_eq!(parsed[0].release, "0.3.0");
     assert_eq!(
         parsed[0].combined_sha256,
         compiled_core_stamp().combined_sha256
