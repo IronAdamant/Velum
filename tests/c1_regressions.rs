@@ -502,6 +502,7 @@ fn c1_rt_14_and_c1_cb_2_refuse_drive_relative_and_os_system_roots() {
         assert_unsafe(p);
     }
 
+    #[cfg_attr(not(windows), allow(unused_mut))]
     let mut tmp = TempGuard::new("velum-c1-cb2");
     #[cfg(windows)]
     {
