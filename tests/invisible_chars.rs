@@ -168,28 +168,51 @@ fn invisible_chars_inside_closing_tags_do_not_bypass_either_fence() {
                 "U+{cp:04X} ({name}) left raw tag {raw_tag:?} in fence_untrusted_source: {us_inner:?}"
             );
         }
-        if ch != '\u{200B}' {
-            let split_open = format!("<{ch}/untrusted_source>");
+        let stripped_by_fence = matches!(
+            ch,
+            '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{E0000}'..='\u{E007F}'
+        );
+        if stripped_by_fence {
             assert!(
-                !us_inner.contains(&split_open),
-                "U+{cp:04X} ({name}) left raw tag {split_open:?} in fence_untrusted_source: {us_inner:?}"
+                !us_inner.contains(ch),
+                "U+{cp:04X} ({name}) bidi/tag char must be stripped by fence_untrusted_source: {us_inner:?}"
             );
             assert!(
-                us_inner.contains(&format!("<\u{200B}{ch}/untrusted_source>")),
-                "U+{cp:04X} ({name}) missing defanged split-open closing tag: {us_inner:?}"
+                us_inner.contains("<\u{200B}/untrusted_source>"),
+                "U+{cp:04X} ({name}) missing defanged closing tag: {us_inner:?}"
+            );
+            assert!(
+                us_inner.contains("<\u{200B}system>"),
+                "U+{cp:04X} ({name}) missing defanged <system> tag: {us_inner:?}"
+            );
+            assert!(
+                us_inner.contains("<\u{200B}instructions>"),
+                "U+{cp:04X} ({name}) missing defanged <instructions> tag: {us_inner:?}"
+            );
+        } else {
+            if ch != '\u{200B}' {
+                let split_open = format!("<{ch}/untrusted_source>");
+                assert!(
+                    !us_inner.contains(&split_open),
+                    "U+{cp:04X} ({name}) left raw tag {split_open:?} in fence_untrusted_source: {us_inner:?}"
+                );
+                assert!(
+                    us_inner.contains(&format!("<\u{200B}{ch}/untrusted_source>")),
+                    "U+{cp:04X} ({name}) missing defanged split-open closing tag: {us_inner:?}"
+                );
+            }
+            assert!(
+                us_inner.contains(&format!("<\u{200B}/untrusted_{ch}source>")),
+                "U+{cp:04X} ({name}) missing defanged closing tag: {us_inner:?}"
+            );
+            assert!(
+                us_inner.contains(&format!("<\u{200B}sys{ch}tem>")),
+                "U+{cp:04X} ({name}) missing defanged <system> tag: {us_inner:?}"
+            );
+            assert!(
+                us_inner.contains(&format!("<\u{200B}inst{ch}ructions>")),
+                "U+{cp:04X} ({name}) missing defanged <instructions> tag: {us_inner:?}"
             );
         }
-        assert!(
-            us_inner.contains(&format!("<\u{200B}/untrusted_{ch}source>")),
-            "U+{cp:04X} ({name}) missing defanged closing tag: {us_inner:?}"
-        );
-        assert!(
-            us_inner.contains(&format!("<\u{200B}sys{ch}tem>")),
-            "U+{cp:04X} ({name}) missing defanged <system> tag: {us_inner:?}"
-        );
-        assert!(
-            us_inner.contains(&format!("<\u{200B}inst{ch}ructions>")),
-            "U+{cp:04X} ({name}) missing defanged <instructions> tag: {us_inner:?}"
-        );
     }
 }
