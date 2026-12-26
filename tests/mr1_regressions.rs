@@ -204,7 +204,9 @@ fn mr1_2a_relative_and_junction_paths_to_filesystem_root_are_refused() {
 
     #[cfg(windows)]
     let (fs_root, top_child) = (Path::new(r"C:\"), Path::new(r"C:\Windows"));
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    let (fs_root, top_child) = (Path::new("/"), Path::new("/private"));
+    #[cfg(all(not(windows), not(target_os = "macos")))]
     let (fs_root, top_child) = (Path::new("/"), Path::new("/tmp"));
 
     // `.` and `./` when CWD is filesystem root.
