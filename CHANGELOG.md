@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.7 (2026-12-28)
+
+### Unix POSIX Path Compatibility (`E2E-5`)
+- **`root.rs`:** On non-Windows hosts (`!cfg!(windows)`), keep valid POSIX paths containing literal `\` characters (e.g. `/tmp/dir\with\backslash`, `./dir\with\backslash`) and POSIX directory names matching Windows DOS device names (`/tmp/weird/aux`, `con`, `nul`, `prn`) intact instead of mangling them as Windows backslash paths or rejecting them as Windows device paths, while preserving full Windows drive, UNC, verbatim (`\\?\`, `//?/`), device namespace (`\\.\`, `//./`), NTFS ADS, and reserved DOS device enforcement across all platforms.
+- Appended `0.3.7` stamps to `conformance/core-stamps.txt` preserving `0.1.0`..`0.3.6` verbatim and synced `Cargo.toml`/`Cargo.lock`/`npm/*/package.json` to `0.3.7`.
+
 ## 0.3.6 (2026-12-25)
 
 ### Security & Modularity Fixes (Meta-Review #2: `MR2-S-15`, `MR2-S-17`)

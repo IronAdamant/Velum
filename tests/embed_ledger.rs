@@ -74,6 +74,12 @@ fn core_files_match_conformance_ledger_and_preserve_history() {
                 == "07557f3db76bd8a1350d23b5189cfbb3136a6f2e07a838efa382ddf31ba08db1"),
         "0.3.5 combined stamp must stay in conformance/core-stamps.txt"
     );
+    assert!(
+        releases.iter().any(|r| r.release == "0.3.6"
+            && r.combined_sha256
+                == "e14b05ccd992987d2e389f0c4550cb5ffc28d84bfee1c2686a3ee46654abfaf7"),
+        "0.3.6 combined stamp must stay in conformance/core-stamps.txt"
+    );
 
     // On-disk src/velum_core/ must match compiled snapshot AND latest ledger entry.
     let core_dir = manifest_dir.join("src/velum_core");
@@ -217,7 +223,7 @@ fn subset_embedding_validates_hashes_deps_and_mod_rs() {
         "root.rs standalone subset must pass: {root_rep:?}"
     );
     assert_eq!(root_rep.copy_kind.as_deref(), Some("subset"));
-    assert_eq!(root_rep.release.as_deref(), Some("0.3.6"));
+    assert_eq!(root_rep.release.as_deref(), Some("0.3.7"));
 
     let v03_subset = root.join("v03_subset");
     fs::create_dir_all(&v03_subset).unwrap();
@@ -240,10 +246,10 @@ fn subset_embedding_validates_hashes_deps_and_mod_rs() {
     let v03_rep = check_embedded_dir(&v03_subset).unwrap();
     assert!(
         v03_rep.matched,
-        "v0.3.6 subset with deps must pass: {v03_rep:?}"
+        "v0.3.7 subset with deps must pass: {v03_rep:?}"
     );
     assert_eq!(v03_rep.copy_kind.as_deref(), Some("subset"));
-    assert_eq!(v03_rep.release.as_deref(), Some("0.3.6"));
+    assert_eq!(v03_rep.release.as_deref(), Some("0.3.7"));
 
     // Removing root.rs breaks git_union.rs sibling dependency check.
     fs::remove_file(v03_subset.join("root.rs")).unwrap();

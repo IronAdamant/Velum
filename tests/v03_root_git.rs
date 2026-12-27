@@ -443,3 +443,37 @@ fn git_union_captures_untracked_headers_tests_gates_spaces_and_excludes_deleted(
         }
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn root_unix_allows_posix_backslash_and_dos_named_dirs() {
+    let tmp = TempDirGuard::new("velum-unix-posix");
+    for name in [r"dir\with\backslash", "aux", "con", "nul", "prn"] {
+        let repo = tmp.path().join(name);
+        init_git_repo(&repo);
+        let validated = validate_root_path(&repo, false)
+            .unwrap_or_else(|e| panic!("unix posix path `{}` rejected: {e}", repo.display()));
+        assert_eq!(validated, repo, "must not mangle unix path `{name}`");
+        let canon = strip_verbatim_prefix(&fs::canonicalize(&repo).unwrap());
+        assert_eq!(
+            discover_git_root(&repo, false)
+                .unwrap_or_else(|e| panic!("discover_git_root failed for `{name}`: {e}")),
+            canon
+        );
+    }
+
+    // Relative POSIX path containing `\` is not mangled into Windows separators.
+    let rel = Path::new(r"./dir\with\backslash");
+    assert_eq!(validate_root_path(rel, false).unwrap(), rel);
+
+    // Symlink inside a backslash-named dir pointing to /etc is still refused.
+    let link_parent = tmp.path().join(r"link\dir");
+    fs::create_dir_all(&link_parent).unwrap();
+    let esc_link = link_parent.join("to_etc");
+    if std::os::unix::fs::symlink("/etc", &esc_link).is_ok() {
+        assert!(matches!(
+            validate_root_path(&esc_link, false),
+            Err(RootError::UnsafePath(_))
+        ));
+    }
+}

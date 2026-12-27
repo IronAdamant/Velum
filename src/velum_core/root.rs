@@ -70,8 +70,25 @@ pub fn is_windows_drive_relative(raw: &str) -> bool {
     is_drive_prefix(b) && (b.len() == 2 || !matches!(b[2], b'\\' | b'/'))
 }
 
+fn is_posix_abs_on_unix(raw: &str) -> bool {
+    !cfg!(windows)
+        && raw.starts_with('/')
+        && !raw.starts_with("//?/")
+        && !raw.starts_with("//./")
+        && !matches!(raw, "//?" | "//.")
+        && (!raw.starts_with("//") || raw.starts_with("///"))
+}
+
 fn is_windows_style_str(raw: &str) -> bool {
-    raw.contains('\\') || is_drive_prefix(raw.as_bytes()) || raw.starts_with("//?/")
+    if is_posix_abs_on_unix(raw) {
+        return false;
+    }
+    is_drive_prefix(raw.as_bytes())
+        || raw.starts_with(r"\\")
+        || raw.starts_with("//?/")
+        || raw.starts_with("//./")
+        || matches!(raw, "//?" | "//.")
+        || (cfg!(windows) && raw.contains('\\'))
 }
 
 /// Returns `true` if any component after an optional drive prefix contains `:`.
@@ -140,6 +157,22 @@ pub fn normalize_separators(path: &Path) -> String {
 }
 
 fn normalize_lexical(raw: &str) -> (bool, String) {
+    if !cfg!(windows) && !is_windows_style_str(raw) {
+        let is_abs = raw.starts_with('/');
+        let mut stack = Vec::new();
+        for seg in raw.split('/').filter(|s| !s.is_empty() && *s != ".") {
+            if seg == ".." {
+                if stack.last().is_some_and(|last| *last != "..") {
+                    stack.pop();
+                } else if !is_abs {
+                    stack.push("..");
+                }
+            } else {
+                stack.push(seg);
+            }
+        }
+        return (false, join_prefixed("", is_abs, &stack, '/'));
+    }
     let sanitized = sanitize_ntfs_str(raw);
     let (prefix, is_abs, rest, _) = split_path_prefix(&sanitized);
     let mut stack = Vec::new();
@@ -183,6 +216,9 @@ pub fn is_windows_device_path(raw: &str) -> bool {
         if !unc && !drv {
             return true;
         }
+    }
+    if !cfg!(windows) && !is_windows_style_str(raw) && raw.contains('/') {
+        return false;
     }
     let stripped = strip_verbatim_prefix_str(raw);
     split_path_prefix(&stripped)
@@ -235,9 +271,19 @@ fn candidates_for(path: &Path, cwd: Option<&Path>) -> Option<Vec<(bool, String)>
     if raw.is_empty() || is_windows_device_path(&raw) {
         return None;
     }
-    let san = sanitize_ntfs_str(&raw);
+    let use_posix = !cfg!(windows) && !is_windows_style_str(&raw);
+    let san = if use_posix {
+        raw.to_string()
+    } else {
+        sanitize_ntfs_str(&raw)
+    };
     let mut out = vec![normalize_lexical(&san)];
-    let (prefix, is_abs, _, _) = split_path_prefix(&san);
+    let (prefix, is_abs) = if use_posix {
+        ("", san.starts_with('/'))
+    } else {
+        let (p, a, _, _) = split_path_prefix(&san);
+        (p, a)
+    };
     if !is_abs && prefix.is_empty() {
         if let Some(base) = cwd {
             push_unique(
